@@ -873,7 +873,7 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
         <button class="tb" id="lvVoice" aria-pressed="false"><svg class="ic sm"><use href="#i-vol"/></svg>اقرأ الترجمة بصوت عربي</button>
         <button class="tb danger" id="lvStop"><svg class="ic sm"><use href="#i-sq"/></svg>إيقاف</button>
       </div>
-      <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 80 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
+      <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 40 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
       <p class="lvhint lvsteps" id="lvSteps">«ابدأ الترجمة فوق اللعبة» يفتح نافذة صغيرة تبقى فوق كل البرامج. اضغط فيها «اختر نافذة اللعبة»، واختر اللعبة، ثم ضع النافذة الصغيرة فوق اللعبة. يعمل على Chrome وEdge في الكمبيوتر، والأفضل أن تكون اللعبة في وضع «نافذة» أو «بلا حواف».</p>
       <p class="lvhint" id="lvHint" hidden>اسحب على الصورة لتحديد مكان الكلام فقط (صندوق الحوار مثلاً): القراءة تصبح أسرع وأدق. «النافذة العائمة» تبقى فوق اللعبة على Chrome وEdge في الكمبيوتر. للترجمة فوق اللعبة مباشرة بدون أي خطوة، استخدم برنامج الكمبيوتر.</p>
       <div class="lvphone" id="lvPhone" hidden>
@@ -1984,8 +1984,10 @@ const prog=p=>{if(p&&p.status==="progress"&&p.total)self.postMessage({type:"prog
 self.onmessage=async e=>{const m=e.data;
   try{
     if(m.type==="load"){
-      if(m.webgpu){try{asr=await pipeline("automatic-speech-recognition",m.model,{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"},progress_callback:prog});dev="webgpu"}catch(err){asr=null}}
-      if(!asr){asr=await pipeline("automatic-speech-recognition",m.model,{device:"wasm",dtype:"q8",progress_callback:prog});dev="wasm"}
+      // graphics card: Whisper base. Processor only (most browsers): Whisper tiny, which keeps up with live speech
+      // (measured in Chrome without WebGPU: 6.9 s for 11 s of speech with tiny, 11.9 s with base)
+      if(m.webgpu){try{asr=await pipeline("automatic-speech-recognition","onnx-community/whisper-base",{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"},progress_callback:prog});dev="webgpu"}catch(err){asr=null}}
+      if(!asr){asr=await pipeline("automatic-speech-recognition","onnx-community/whisper-tiny",{device:"wasm",dtype:"q8",progress_callback:prog});dev="wasm"}
       self.postMessage({type:"ready",device:dev});return}
     if(m.type==="run"){const t0=performance.now();
       const o=m.lang?{language:m.lang,task:"transcribe"}:{task:"transcribe"};
@@ -2005,7 +2007,8 @@ function auWorker(){
       else if(m.type==="ready"){AU.device=m.device;ok(w)}
       else if(m.type==="text"||m.type==="error"){const cb=AU.cbs[m.id];delete AU.cbs[m.id];if(cb)cb(m);if(m.type==="error"&&!cb){AU.ready=null;no(new Error(m.msg))}}};
     w.onerror=e=>{AU.ready=null;no(e)};
-    w.postMessage({type:"load",model:AU.model,webgpu:!!navigator.gpu})});
+    (async()=>{let gpu=false;try{gpu=!!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch(e){}
+      w.postMessage({type:"load",model:AU.model,webgpu:gpu})})()});
   return AU.ready}
 function auRun(audio){return new Promise(async (ok,no)=>{try{const w=await auWorker();const id=++AU.id;AU.cbs[id]=m=>m.type==="text"?ok(m):no(new Error(m.msg));
   const src=$("src").value;w.postMessage({type:"run",id,audio,lang:src&&src!=="auto"?src.split("-")[0]:null},[audio.buffer])}catch(e){no(e)}})}
@@ -2019,7 +2022,7 @@ function auStart(stream){
   AU.node=node;AU.src=src;AU.cur=[];AU.curLen=0;AU.speech=false;AU.lines=[];
   auWorker().then(()=>auChip(AU.device==="webgpu"?"يستمع للكلام (كرت الشاشة)":"يستمع للكلام")).catch(e=>toast("تعذّر تشغيل نموذج الصوت: "+(e&&e.message||e),true))}
 function auStop(){try{AU.node&&AU.node.disconnect();AU.src&&AU.src.disconnect();AU.ctx&&AU.ctx.close()}catch(e){}AU.node=AU.src=AU.ctx=null;AU.cur=[];AU.curLen=0;AU.queue=[];AU.lines=[]}
-/* a sentence ends at a pause of 0.6 s; long speech or music is cut every 8 s */
+/* a sentence ends at a pause of 0.6 s; long speech or music is cut every 6 s */
 function auFeed(x){
   const F=480;for(let i=0;i+F<=x.length;i+=F){let s=0;for(let j=i;j<i+F;j++)s+=x[j]*x[j];const rms=Math.sqrt(s/F);
     const thr=Math.max(.008,AU.noise*2.5),fr=x.slice(i,i+F);
@@ -2027,7 +2030,7 @@ function auFeed(x){
     else{AU.noise=AU.noise*.97+rms*.03;
       if(AU.speech){AU.cur.push(fr);AU.curLen+=F;AU.silence+=30;if(AU.silence>=600)auFlush()}
       else{AU.cur=[fr];AU.curLen=F}}
-    if(AU.curLen>=16000*8)auFlush()}}
+    if(AU.curLen>=16000*6)auFlush()}}
 function auFlush(){
   const n=AU.curLen,ms=AU.speechMs;const a=new Float32Array(n);let o=0;for(const c of AU.cur){a.set(c,o);o+=c.length}
   AU.cur=[];AU.curLen=0;AU.speech=false;AU.silence=0;AU.speechMs=0;
