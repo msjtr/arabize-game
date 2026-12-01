@@ -869,8 +869,11 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
         <button class="tb" id="lvRegion"><svg class="ic sm"><use href="#i-scan"/></svg>حدّد منطقة النص</button>
         <button class="tb" id="lvFull"><svg class="ic sm"><use href="#i-max"/></svg>الشاشة كاملة</button>
         <button class="tb" id="lvPip"><svg class="ic sm"><use href="#i-cc"/></svg>نافذة عائمة فوق اللعبة</button>
+        <button class="tb" id="lvAudio" aria-pressed="true"><svg class="ic sm"><use href="#i-vol"/></svg>ترجمة الكلام المسموع</button>
+        <button class="tb" id="lvVoice" aria-pressed="false"><svg class="ic sm"><use href="#i-vol"/></svg>اقرأ الترجمة بصوت عربي</button>
         <button class="tb danger" id="lvStop"><svg class="ic sm"><use href="#i-sq"/></svg>إيقاف</button>
       </div>
+      <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 80 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
       <p class="lvhint lvsteps" id="lvSteps">«ابدأ الترجمة فوق اللعبة» يفتح نافذة صغيرة تبقى فوق كل البرامج. اضغط فيها «اختر نافذة اللعبة»، واختر اللعبة، ثم ضع النافذة الصغيرة فوق اللعبة. يعمل على Chrome وEdge في الكمبيوتر، والأفضل أن تكون اللعبة في وضع «نافذة» أو «بلا حواف».</p>
       <p class="lvhint" id="lvHint" hidden>اسحب على الصورة لتحديد مكان الكلام فقط (صندوق الحوار مثلاً): القراءة تصبح أسرع وأدق. «النافذة العائمة» تبقى فوق اللعبة على Chrome وEdge في الكمبيوتر. للترجمة فوق اللعبة مباشرة بدون أي خطوة، استخدم برنامج الكمبيوتر.</p>
       <div class="lvphone" id="lvPhone" hidden>
@@ -1871,7 +1874,7 @@ async function liveStart(kind){
     if(kind==="screen"){
       if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia)
         return modal("مشاركة الشاشة غير متاحة","متصفحات الجوال لا تسمح للمواقع بقراءة الشاشة. اختر «كاميرا الجوال» ووجّهها إلى شاشة اللعبة، أو افتح الموقع من الكمبيوتر على Chrome أو Edge، أو حمّل برنامج الكمبيوتر.");
-      LV.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:5,max:10}},audio:false,selfBrowserSurface:"exclude",surfaceSwitching:"include",preferCurrentTab:false});
+      LV.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:5,max:10}},audio:AU.on?{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false}:false,systemAudio:"include",selfBrowserSurface:"exclude",surfaceSwitching:"include",preferCurrentTab:false});
     }else{
       if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return modal("الكاميرا غير متاحة","هذا المتصفح لا يسمح باستخدام الكاميرا في هذه الصفحة.");
       LV.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
@@ -1882,6 +1885,7 @@ async function liveStart(kind){
     return modal("تعذّر بدء القراءة المباشرة",kind==="screen"?`المتصفح رفض مشاركة الشاشة${why}. افتح الموقع العام msjtr.github.io/arabize-game على Chrome أو Edge في الكمبيوتر. في ماك: اسمح للمتصفح بتسجيل الشاشة من إعدادات النظام ← الخصوصية والأمان. أو استخدم برنامج الكمبيوتر.`:`تعذّر فتح الكاميرا${why}. اسمح للموقع باستخدامها من إعدادات المتصفح ثم أعد المحاولة.`)}
   LV.kind=kind;const v=$("lvVideo");v.srcObject=LV.stream;try{await v.play()}catch(e){}
   LV.stream.getVideoTracks().forEach(tr=>tr.addEventListener("ended",()=>liveStop()));
+  auStart(LV.stream);
   $("lvEmpty").hidden=true;$("lvBar").hidden=false;$("lvHint").hidden=false;$("lvStage").classList.add("on");
   LV.prev=null;LV.ref=null;LV.changed=true;LV.still=0;LV.seen="";drawSel();
   clearInterval(LV.timer);if(LV.worker)LV.worker.terminate();LV.worker=null;
@@ -1892,7 +1896,7 @@ async function liveStart(kind){
 }
 function liveStop(silent){
   clearInterval(LV.timer);LV.timer=0;if(LV.worker){LV.worker.terminate();LV.worker=null}if(LV.ctl)LV.ctl.abort();
-  if(LV.stream)LV.stream.getTracks().forEach(t=>t.stop());LV.stream=null;$("lvVideo").srcObject=null;
+  auStop();if(LV.stream)LV.stream.getTracks().forEach(t=>t.stop());LV.stream=null;$("lvVideo").srcObject=null;
   $("lvEmpty").hidden=false;$("lvBar").hidden=true;$("lvHint").hidden=true;$("lvSel").hidden=true;$("lvStage").classList.remove("on");
   LV.lines=[];pipSync();pipUpdate();if(!silent)setStatus("أُوقفت القراءة المباشرة.")}
 function videoBox(){const v=$("lvVideo"),r=v.getBoundingClientRect(),W=v.videoWidth||16,H=v.videoHeight||9;
@@ -1970,6 +1974,93 @@ async function liveRead(c){
     if(code!=="cancelled"){lvChip(code==="rate_limited"?"الخدمة مشغولة، سيُعاد المحاولة":"تعذّرت القراءة، سيُعاد المحاولة","");LV.changed=true}
   }finally{LV.busy=false;LV.ctl=null}}
 
+/* ============ speech in the shared tab or screen -> Whisper inside the browser -> translation (1.5.1) ============ */
+const AU={on:store.get("ag_lvaudio",true)!==false,voice:!!store.get("ag_lvvoice",false),worker:null,ready:null,ctx:null,node:null,
+  cur:[],curLen:0,speech:false,silence:0,speechMs:0,noise:.004,queue:[],busy:false,lines:[],last:"",id:0,cbs:{},model:"onnx-community/whisper-base"};
+const ASR_WORKER=`import {pipeline,env} from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+env.allowLocalModels=false;
+let asr=null,dev="wasm";
+const prog=p=>{if(p&&p.status==="progress"&&p.total)self.postMessage({type:"progress",loaded:p.loaded,total:p.total,file:p.file})};
+self.onmessage=async e=>{const m=e.data;
+  try{
+    if(m.type==="load"){
+      if(m.webgpu){try{asr=await pipeline("automatic-speech-recognition",m.model,{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"},progress_callback:prog});dev="webgpu"}catch(err){asr=null}}
+      if(!asr){asr=await pipeline("automatic-speech-recognition",m.model,{device:"wasm",dtype:"q8",progress_callback:prog});dev="wasm"}
+      self.postMessage({type:"ready",device:dev});return}
+    if(m.type==="run"){const t0=performance.now();
+      const o=m.lang?{language:m.lang,task:"transcribe"}:{task:"transcribe"};
+      const out=await asr(m.audio,o);
+      self.postMessage({type:"text",id:m.id,text:(out&&out.text||"").trim(),ms:performance.now()-t0})}
+  }catch(err){self.postMessage({type:"error",id:m.id,msg:String(err&&err.message||err)})}};`;
+const HALLU=/^(thank(s| you)( so much)? for watching|please subscribe|subtitles? (by|from)|translated by|you|bye\.?|amara\.org|\.+)[.! ]*$/i;
+function auChip(t){const c=$("lvChip");if(!LV.stream)return;lvChip(t,"live")}
+function auWorker(){
+  if(AU.ready)return AU.ready;
+  AU.ready=new Promise((ok,no)=>{
+    let w;try{w=new Worker(URL.createObjectURL(new Blob([ASR_WORKER],{type:"text/javascript"})),{type:"module"})}catch(e){AU.ready=null;return no(e)}
+    AU.worker=w;const files={};
+    w.onmessage=e=>{const m=e.data;
+      if(m.type==="progress"){files[m.file]=[m.loaded,m.total];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}
+        auChip(`تنزيل نموذج الصوت ${Math.round(a*100/Math.max(1,b))}% (مرة واحدة)`)}
+      else if(m.type==="ready"){AU.device=m.device;ok(w)}
+      else if(m.type==="text"||m.type==="error"){const cb=AU.cbs[m.id];delete AU.cbs[m.id];if(cb)cb(m);if(m.type==="error"&&!cb){AU.ready=null;no(new Error(m.msg))}}};
+    w.onerror=e=>{AU.ready=null;no(e)};
+    w.postMessage({type:"load",model:AU.model,webgpu:!!navigator.gpu})});
+  return AU.ready}
+function auRun(audio){return new Promise(async (ok,no)=>{try{const w=await auWorker();const id=++AU.id;AU.cbs[id]=m=>m.type==="text"?ok(m):no(new Error(m.msg));
+  const src=$("src").value;w.postMessage({type:"run",id,audio,lang:src&&src!=="auto"?src.split("-")[0]:null},[audio.buffer])}catch(e){no(e)}})}
+function auStart(stream){
+  if(!AU.on)return;const tr=stream.getAudioTracks()[0];
+  if(!tr){toast("لا يوجد صوت في المشاركة: اختر علامة التبويب وفعّل «مشاركة صوت علامة التبويب» لترجمة الكلام",true);return}
+  try{AU.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000})}catch(e){toast("المتصفح لا يدعم التقاط الصوت هنا",true);return}
+  const src=AU.ctx.createMediaStreamSource(new MediaStream([tr]));
+  const node=AU.ctx.createScriptProcessor(4096,1,1);node.onaudioprocess=e=>auFeed(e.inputBuffer.getChannelData(0));
+  const mute=AU.ctx.createGain();mute.gain.value=0;src.connect(node);node.connect(mute);mute.connect(AU.ctx.destination);
+  AU.node=node;AU.src=src;AU.cur=[];AU.curLen=0;AU.speech=false;AU.lines=[];
+  auWorker().then(()=>auChip(AU.device==="webgpu"?"يستمع للكلام (كرت الشاشة)":"يستمع للكلام")).catch(e=>toast("تعذّر تشغيل نموذج الصوت: "+(e&&e.message||e),true))}
+function auStop(){try{AU.node&&AU.node.disconnect();AU.src&&AU.src.disconnect();AU.ctx&&AU.ctx.close()}catch(e){}AU.node=AU.src=AU.ctx=null;AU.cur=[];AU.curLen=0;AU.queue=[];AU.lines=[]}
+/* a sentence ends at a pause of 0.6 s; long speech or music is cut every 8 s */
+function auFeed(x){
+  const F=480;for(let i=0;i+F<=x.length;i+=F){let s=0;for(let j=i;j<i+F;j++)s+=x[j]*x[j];const rms=Math.sqrt(s/F);
+    const thr=Math.max(.008,AU.noise*2.5),fr=x.slice(i,i+F);
+    if(rms>thr){AU.speech=true;AU.silence=0;AU.speechMs+=30;AU.cur.push(fr);AU.curLen+=F}
+    else{AU.noise=AU.noise*.97+rms*.03;
+      if(AU.speech){AU.cur.push(fr);AU.curLen+=F;AU.silence+=30;if(AU.silence>=600)auFlush()}
+      else{AU.cur=[fr];AU.curLen=F}}
+    if(AU.curLen>=16000*8)auFlush()}}
+function auFlush(){
+  const n=AU.curLen,ms=AU.speechMs;const a=new Float32Array(n);let o=0;for(const c of AU.cur){a.set(c,o);o+=c.length}
+  AU.cur=[];AU.curLen=0;AU.speech=false;AU.silence=0;AU.speechMs=0;
+  if(ms<400)return;AU.queue.push(a);if(AU.queue.length>2)AU.queue.shift();auNext()}
+async function auNext(){
+  if(AU.busy||!AU.queue.length)return;AU.busy=true;const a=AU.queue.shift();
+  try{const r=await auRun(a);let text=(r.text||"").replace(/\[[^\]]*\]|\([^)]*\)|[♪♫]/g," ").replace(/\s+/g," ").trim();
+    if(text&&!HALLU.test(text)&&text!==AU.last&&(text.match(/\p{L}/gu)||[]).length>=3){AU.last=text;await auShow(text,r.ms)}}
+  catch(e){auChip("تعذّر تحويل الكلام، يعيد المحاولة")}
+  finally{AU.busy=false;if(AU.queue.length)auNext()}}
+async function auShow(text,asrMs){
+  const t=tgt.value,t0=performance.now();let out="";
+  try{out=(await FREE.translate(text,$("src").value==="auto"?"auto":$("src").value,t,glossFor(text))).text}catch(e){return}
+  if(!trOk(text,out))return;
+  // the same words already shown from the screen: once is enough
+  if(LV.lines.some(l=>similar(l,out)))return;
+  AU.lines=[...AU.lines.filter(l=>l.until>Date.now()),{tr:out,src:text,until:Date.now()+Math.max(2500,Math.min(7000,1200+out.length*60))}].slice(-2);
+  pipUpdate();setTimeout(pipUpdate,7100);
+  const ul=$("lvLast"),li=document.createElement("li");const k=document.createElement("span");k.className="k";k.textContent="🔊 كلام";li.appendChild(k);
+  const b=document.createElement("b");b.textContent=out;b.dir=dirOf(out);li.appendChild(b);const sm=document.createElement("small");sm.textContent=text;li.appendChild(sm);
+  ul.prepend(li);while(ul.children.length>4)ul.lastChild.remove();
+  lvChip(`كلام: ${fmt((asrMs/1000).toFixed(1))} ث + ترجمة ${fmt(((performance.now()-t0)/1000).toFixed(1))} ث`,"live");
+  if(AU.voice){deviceSpeak(out,t).catch(()=>{})}
+  addHistory({time:stamp(),source:"كلام مسموع: "+text.slice(0,600),translation:out,from:"auto",to:t,style:S.tStyle,kind:"shot"})}
+function auButtons(){$("lvAudio").setAttribute("aria-pressed",AU.on);$("lvAudio").classList.toggle("on",AU.on);
+  $("lvVoice").setAttribute("aria-pressed",AU.voice);$("lvVoice").classList.toggle("on",AU.voice)}
+$("lvAudio").onclick=()=>{AU.on=!AU.on;store.set("ag_lvaudio",AU.on);auButtons();
+  if(!AU.on)auStop();else if(LV.stream){if(LV.stream.getAudioTracks().length)auStart(LV.stream);else toast("أعد المشاركة وفعّل «مشاركة صوت علامة التبويب»")}
+  toast(AU.on?"ترجمة الكلام المسموع تعمل":"أُوقفت ترجمة الكلام المسموع")};
+$("lvVoice").onclick=()=>{AU.voice=!AU.voice;store.set("ag_lvvoice",AU.voice);auButtons();if(!AU.voice)stopSpeech();
+  toast(AU.voice?"ستُقرأ ترجمة الكلام بصوت الجهاز":"أُوقفت القراءة بالصوت")};
+auButtons();
+
 /* floating window above the game: Document Picture-in-Picture (Chrome/Edge), or a video picture-in-picture fallback */
 const PIP_CSS=`*{box-sizing:border-box}html,body{margin:0;height:100%}body{display:flex;flex-direction:column;background:#05060f;color:#fff;font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;overflow:hidden}
 #bar{display:flex;align-items:center;gap:6px;padding:6px 8px;font-size:12px;background:rgba(255,255,255,.05);border-bottom:1px solid rgba(255,255,255,.08)}
@@ -1985,7 +2076,8 @@ function pipSync(){const w=LV.pip;if(!w||w.closed)return;const d=w.document;
 async function pipDoc(){
   if(LV.pip&&!LV.pip.closed){LV.pip.focus&&LV.pip.focus();return true}
   if(!window.documentPictureInPicture)return false;
-  try{const w=await documentPictureInPicture.requestWindow({width:Math.round(Math.min(900,screen.availWidth*.55)),height:190});
+  try{const w=await documentPictureInPicture.requestWindow({width:screen.availWidth,height:170});
+    try{w.moveTo&&w.moveTo(0,screen.availHeight-170)}catch(e){}
     LV.pip=w;const d=w.document;d.documentElement.dir="rtl";d.documentElement.lang="ar";
     document.querySelectorAll('link[rel=stylesheet]').forEach(l=>{const n=d.createElement("link");n.rel="stylesheet";n.href=l.href;d.head.appendChild(n)});
     const st=d.createElement("style");st.textContent=PIP_CSS;d.head.appendChild(st);
@@ -1998,7 +2090,7 @@ async function pipOpen(){
   if(await pipDoc()){toast("ضع النافذة العائمة فوق اللعبة؛ تبقى ظاهرة فوق كل البرامج");return}
   const v=document.createElement("video");
   if(v.requestPictureInPicture&&document.pictureInPictureEnabled!==false&&HTMLCanvasElement.prototype.captureStream){
-    try{const cv=document.createElement("canvas");cv.width=1280;cv.height=220;LV.pipCanvas=cv;pipUpdate();
+    try{const cv=document.createElement("canvas");cv.width=1920;cv.height=200;LV.pipCanvas=cv;pipUpdate();
       v.muted=true;v.srcObject=cv.captureStream(4);await v.play();await v.requestPictureInPicture();
       LV.pipVideo=v;clearInterval(LV.pipT);LV.pipT=setInterval(pipUpdate,1000);
       v.addEventListener("leavepictureinpicture",()=>{clearInterval(LV.pipT);LV.pipCanvas=null;LV.pipVideo=null});return}catch(e){LV.pipCanvas=null;LV.pipErr=(e&&e.name)||"Error"}
@@ -2008,7 +2100,8 @@ async function liveBegin(){
   if(await pipDoc()){setStatus("في النافذة العائمة اضغط «اختر نافذة اللعبة»، ثم ضعها فوق اللعبة.","ok");toast("اضغط «اختر نافذة اللعبة» في النافذة العائمة");return}
   await liveStart("screen");if(LV.stream)pipOpen()}
 function pipUpdate(){
-  const lines=LV.lines.length?LV.lines:[LV.stream?"بانتظار نص في اللعبة…":"اضغط «اختر نافذة اللعبة» لتبدأ"];
+  const said=AU.lines.filter(l=>l.until>Date.now()).map(l=>l.tr);
+  const lines=LV.lines.length||said.length?[...LV.lines.slice(-2),...said]:[LV.stream?"بانتظار نص أو كلام…":"اضغط «اختر نافذة اللعبة» لتبدأ"];
   const quest=lines.filter(l=>/^المهمة\s*[:：]/.test(l)),main=lines.filter(l=>!/^المهمة\s*[:：]/.test(l)).slice(-3);
   const col=S.subColor,bg=`rgba(${rgb(S.subBgC)},${Math.max(.8,S.subBgA/100)})`,font=`"${S.subFont}",sans-serif`;
   if(LV.pip&&!LV.pip.closed){const d=LV.pip.document,p=d.getElementById("p");if(!p)return;d.body.style.background=bg;
@@ -2192,7 +2285,14 @@ function miniLoop(reset){clearTimeout(miniT);if(curView!=="sc")return;if(reset)m
 /* ============ boot ============ */
 applyAll();setMode(S.mode);renderGloss();renderHist();onInput();outCount();loadPlayer("");setChip(null);renderScene(null);busy(false);measureTop();
 show(location.hash.slice(1),true);
-window.__ag={splitText,extract,buildPrompt,buildShotPrompt,detectLang,toLines,cleanBlocks,sceneToLines,grayThumb,cellDiff,bandOf,trOk};
+window.__ag={splitText,extract,buildPrompt,buildShotPrompt,detectLang,toLines,cleanBlocks,sceneToLines,grayThumb,cellDiff,bandOf,trOk,
+  auWorker,auRun,auShow,auFeed,
+  /* self-test: transcribe and translate an audio file, the same way the live sound is handled */
+  async auTest(url){const r=await fetch(url);const ab=await r.arrayBuffer();const c=new OfflineAudioContext(1,16000*60,16000);
+    const buf=await c.decodeAudioData(ab);const off=new OfflineAudioContext(1,Math.ceil(buf.duration*16000),16000);const s=off.createBufferSource();s.buffer=buf;s.connect(off.destination);s.start();
+    const a=(await off.startRendering()).getChannelData(0);const t0=performance.now();const tr=await auRun(new Float32Array(a));
+    const t1=performance.now();const out=(await FREE.translate(tr.text,"en",tgt.value,[])).text;
+    return {device:AU.device,text:tr.text,asr_ms:Math.round(tr.ms),translation:out,translate_ms:Math.round(performance.now()-t1),ok:trOk(tr.text,out)}}};
 })();
 </script>
 </body>
