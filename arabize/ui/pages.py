@@ -475,6 +475,9 @@ class LookPage(Page):
         dl.addWidget(b_move)
         ll.addLayout(dl)
         ll.addWidget(row("المكان", self.anchor)); ll.addWidget(row("البعد عن الحافة", self.offset)); ll.addWidget(row("العرض", self.width))
+        b_wide = QPushButton(icons.icon("full", theme.GOLD2), "  الترجمة على امتداد الشاشة في الأسفل")
+        b_wide.clicked.connect(self._wide)
+        ll.addWidget(row("شريط كامل العرض", b_wide, "مثل ترجمة الأفلام: الحوار والكلام المسموع على عرض الشاشة كله أسفلها"))
         self.layer_w: dict[str, dict] = {}
         for k, ic, hue in (("quest", "flag", "coral"), ("choices", "list", "cyan"), ("other", "info", "slate"),
                            ("speech", "chat", "violet")):
@@ -571,6 +574,17 @@ class LookPage(Page):
             self.gallery.set_templates(self.ctrl.templates(), "custom")
         self.ctrl.apply_display()
         self.prev.set_style(self.prof["display"]["screen"], play=play)
+
+    def _wide(self):
+        """One click: the dialogue and what is said out loud as full-width bars along the bottom of the screen."""
+        for k, v in (("anchor", "bottom"), ("width_pct", 100), ("offset", 90), ("custom_pos", None), ("place", "fixed"), ("template", "custom")):
+            self.ctrl.settings.update_profile(f"display.screen.{k}", v)
+        for k, v in (("anchor", "bottom"), ("width_pct", 100), ("offset", 10), ("custom_pos", None)):
+            self.ctrl.settings.update_profile(f"display.screen.layers.speech.{k}", v)
+        self.refresh()
+        self.ctrl.apply_display()
+        self.prev.set_style(self.prof["display"]["screen"])
+        self.ctrl.toast("الترجمة الآن شريط على عرض الشاشة أسفلها")
 
     def _l(self, layer, key, val):
         self.ctrl.settings.update_profile(f"display.screen.layers.{layer}.{key}", val)
