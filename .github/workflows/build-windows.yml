@@ -39,9 +39,15 @@ jobs:
           Copy-Item $f.FullName vendor/PresentMon.exe -Force
           Get-ChildItem vendor | Format-Table Name, Length
       - name: Tests on real Windows (core, engines, OCR, looks, Windows-only features)
-        run: python -m pytest -q -rs tests/test_core.py tests/test_ocr.py tests/test_looks.py tests/test_render.py tests/test_windows.py tests/test_v12.py tests/test_v13.py tests/test_v14.py tests/test_live.py
+        run: python -m pytest -q -rs tests/test_core.py tests/test_ocr.py tests/test_looks.py tests/test_render.py tests/test_windows.py tests/test_v12.py tests/test_v13.py tests/test_v14.py tests/test_v15.py tests/test_live.py
       - name: Build exe
         run: pyinstaller --noconfirm ArabizeGame.spec
+      - name: Self-test of the packed exe (offline translation, speech and capture parts all load)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/ArabizeGame/ArabizeGame.exe -ArgumentList "--selftest","selftest.txt" -PassThru -Wait
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { Write-Error "self-test failed ($($p.ExitCode))"; exit 1 }
       - name: Smoke test the built app and photograph it
         shell: pwsh
         run: |
