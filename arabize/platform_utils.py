@@ -102,8 +102,25 @@ def keep_on_top(win_id: int) -> bool:
         return False
 
 
+# programs that are never the game: chat, browsers, launchers, recorders, the desktop itself
+NOT_GAMES = {
+    "explorer.exe", "discord.exe", "discordptb.exe", "discordcanary.exe", "chrome.exe", "msedge.exe", "firefox.exe",
+    "opera.exe", "brave.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eadesktop.exe",
+    "battle.net.exe", "ubisoftconnect.exe", "upc.exe", "galaxyclient.exe", "obs64.exe", "obs32.exe", "teams.exe",
+    "ms-teams.exe", "slack.exe", "whatsapp.exe", "telegram.exe", "spotify.exe", "code.exe", "notepad.exe",
+    "taskmgr.exe", "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "applicationframehost.exe",
+    "textinputhost.exe", "lockapp.exe", "gamebar.exe", "gamebarftserver.exe", "xboxpcapp.exe", "nvidia share.exe",
+    "nvcontainer.exe", "radeonsoftware.exe", "vrserver.exe", "vrmonitor.exe", "vrdashboard.exe", "oculusclient.exe",
+}
+
+
+def is_game_exe(exe: str | None) -> bool:
+    return bool(exe) and exe.lower() not in NOT_GAMES
+
+
 def find_game_window(exe: str | None = None) -> tuple[int, str] | None:
-    """(hwnd, exe) of the game: the foreground window, or the largest visible window of exe if given."""
+    """(hwnd, exe) of the game: the largest visible window of exe if given, otherwise the foreground window when it is
+    a game (never Discord, a browser, a launcher or the desktop: those would be captured instead of the game)."""
     if not IS_WIN:
         return None
     try:
@@ -123,7 +140,7 @@ def find_game_window(exe: str | None = None) -> tuple[int, str] | None:
         if not exe:
             h = user32.GetForegroundWindow()
             e = exe_of(h) if h else None
-            return (int(h), e) if e else None
+            return (int(h), e) if is_game_exe(e) else None
         best, best_area = None, 0
         EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 

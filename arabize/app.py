@@ -58,6 +58,9 @@ class Controller(QObject):
         self._vr_t = time.monotonic()
         self.overlay_hidden = False
         self.last_items: list[dict] = []
+        self.speech_items: list[dict] = []        # what was said out loud, shown in its own layer for a while
+        self.audio = None
+        self.speech_timer = QTimer(self, interval=300); self.speech_timer.timeout.connect(self._prune_speech)
         self.quitting = False
         self.window = None
         self.tray: QSystemTrayIcon | None = None
@@ -110,10 +113,68 @@ class Controller(QObject):
         w.metrics.connect(self.metrics)
         self.worker = w
         w.start()
+        self.start_audio()
         self.running_changed.emit(True)
         self._update_tray()
 
+    # ------------------------------------------------------------------ speech (what is said out loud)
+    def start_audio(self):
+        if self.audio is not None or not self.settings.data.get("audio", {}).get("on"):
+            return
+        from .audio import AudioTranslator
+        a = AudioTranslator(self.settings, self.manager)
+        a.line.connect(self._on_speech)
+        a.status.connect(self._on_audio_status)
+        self.audio = a
+        a.start()
+        self.speech_timer.start()
+
+    def stop_audio(self):
+        if self.audio is not None:
+            self.audio.stop(); self.audio.wait(4000)
+            self.audio = None
+        self.speech_timer.stop()
+        self.speech_items = []
+
+    def _on_audio_status(self, code, msg):
+        if code == "error":
+            self.toast(msg, err=True)
+            self.audio = None
+        elif code == "running":
+            self.toast("ترجمة الكلام المسموع تعمل — " + msg)
+
+    def _on_speech(self, item: dict):
+        from .pipeline import hold_seconds
+        from .textproc import similarity
+        # already on screen as subtitles of the game itself: show it once, not twice
+        if any(similarity(item["src"], it.get("src", "")) >= 0.75 for it in self.last_items):
+            return
+        item["until"] = time.monotonic() + hold_seconds(item["tr"]) + 1.0
+        self.speech_items = (self.speech_items + [item])[-2:]
+        self._show(self.last_items)
+        hid = None
+        try:
+            hid = self.store.add_history(self.prof["name"], item["src"], item["tr"], item.get("engine", ""),
+                                         self.prof["lang"]["src"], self.prof["lang"]["tgt"])
+        except Exception:
+            pass
+        self.result.emit({"items": [{**item, "label": ""}], "engine": item.get("engine", ""),
+                          "source": item.get("source", ""), "capture": "audio", "text": item["tr"],
+                          "src_text": item["src"], "history_id": hid,
+                          "ms": {"ocr": item.get("ms", {}).get("asr", 0), "tr": item.get("ms", {}).get("tr", 0), "total": 0}})
+
+    def _prune_speech(self):
+        now = time.monotonic()
+        keep = [it for it in self.speech_items if it.get("until", 0) > now]
+        if len(keep) != len(self.speech_items):
+            self.speech_items = keep
+            if self.last_items or keep:
+                self._show(self.last_items)
+            else:
+                self.overlay.clear()
+
     def stop(self):
+        self.stop_audio()
         if self.worker:
             self.worker.stop()
             self.worker.wait(4000)
@@ -150,10 +211,14 @@ class Controller(QObject):
 
     def _on_cleared(self):
         self.last_items = []
+        if self.speech_items:
+            self._show([])
+            return
         self.overlay.clear()
         self.vr.hide()
 
     def _show(self, items):
+        items = list(items) + list(self.speech_items)
         if self.prof["display"]["mode"] == "vr":
             self.vr.show_items(items)
             return
@@ -472,11 +537,44 @@ class Controller(QObject):
         mon = self.prof["capture"]["monitor"]
         QTimer.singleShot(350, lambda: self._open_selector(mon))
 
-    def _open_selector(self, mon):
+    ZONE_NAMES = {"dialogue": "الحوار", "quest": "المهمة", "choices": "الخيارات", "other": "نصوص أخرى",
+                  "ignore": "منطقة مستبعدة"}
+
+    def add_zone(self, kind: str):
+        """Draw a zone on the game screen: the text in it is always read as this kind (or never read: "ignore")."""
+        if self.window:
+            self.window.showMinimized()
+        mon = self.prof["capture"]["monitor"]
+        QTimer.singleShot(350, lambda: self._open_selector(mon, zone=kind))
+
+    def remove_zone(self, index: int):
+        zones = list(self.prof["capture"].get("zones") or [])
+        if 0 <= index < len(zones):
+            zones.pop(index)
+            self.settings.update_profile("capture.zones", zones)
+            self.capture_changed()
+
+    def clear_zones(self):
+        self.settings.update_profile("capture.zones", [])
+        self.capture_changed()
+
+    def _zone_chosen(self, kind, rect):
+        zones = list(self.prof["capture"].get("zones") or []) + [{"rect": list(rect), "kind": kind}]
+        self.settings.update_profile("capture.zones", zones)
+        self.capture_changed()
+        self.toast(f"أُضيفت منطقة «{self.ZONE_NAMES.get(kind, kind)}» {rect[2]}×{rect[3]}")
+        self._region_cancel()
+
+    def _open_selector(self, mon, zone: str | None = None):
         qs = qscreen_for(mon)
         cur = None if self.prof["capture"]["full"] else self.prof["capture"]["region"]
         self.overlay.hide()
-        self._sel = RegionSelector(qs, cur)
+        self._sel = RegionSelector(qs, None if zone else cur)
+        if zone:
+            self._sel.selected.connect(lambda rect, k=zone: self._zone_chosen(k, rect))
+            self._sel.cancelled.connect(self._region_cancel)
+            self._sel.showFullScreen(); self._sel.activateWindow()
+            return
         self._sel.selected.connect(self._region_chosen)
         self._sel.cancelled.connect(self._region_cancel)
         self._sel.showFullScreen(); self._sel.activateWindow()

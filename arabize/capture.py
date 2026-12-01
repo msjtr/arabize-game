@@ -86,7 +86,7 @@ class _DxgiSource:  # pragma: no cover - Windows only, exercised by tests/test_w
                     if fr is not None:
                         break
                 if fr is not None and (fr.width, fr.height) == (mon.width, mon.height):
-                    self.session, self.last = sess, fr.to_bgr().copy()
+                    self.session, self.last = sess, _bgr(fr)
                     break
             except Exception:
                 continue
@@ -100,12 +100,26 @@ class _DxgiSource:  # pragma: no cover - Windows only, exercised by tests/test_w
             self.session.recreate()      # display mode changed, game switched to fullscreen, etc.
             fr = None
         if fr is not None:
-            self.last = fr.to_bgr().copy()
+            self.last = _bgr(fr)
         x, y = box["left"] - self.mon.left, box["top"] - self.mon.top
         return np.ascontiguousarray(self.last[y:y + box["height"], x:x + box["width"]])
 
     def close(self):
         self.session = None
+
+
+def hdr_to_bgr(rgba: np.ndarray) -> np.ndarray:
+    """An HDR frame (linear light, 1.0 = SDR white) as an ordinary 8-bit picture: clip, then the sRGB curve.
+    Without the curve the picture comes out far too dark and the text reader misses light-on-dark text."""
+    lin = np.clip(np.asarray(rgba[..., :3], dtype=np.float32), 0.0, 1.0)
+    srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
+    return np.ascontiguousarray((srgb[..., ::-1] * 255.0 + 0.5).astype(np.uint8))   # RGB -> BGR
+
+
+def _bgr(fr) -> np.ndarray:  # pragma: no cover - Windows only
+    if getattr(fr, "color_format", "") == "rgba16f":
+        return hdr_to_bgr(fr.to_numpy())
+    return np.ascontiguousarray(fr.to_bgr())
 
 
 class _WindowSource:  # pragma: no cover - Windows only
@@ -122,7 +136,7 @@ class _WindowSource:  # pragma: no cover - Windows only
         self._lock = threading.Lock()
         self._frame: np.ndarray | None = None
         self._closed = False
-        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=int(hwnd), minimum_update_interval=50)
+        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=int(hwnd), minimum_update_interval=66)
 
         @cap.event
         def on_frame_arrived(frame, control):
@@ -178,9 +192,26 @@ class Capturer:
         self._gdi: _GdiSource | None = None
         self._dxgi: dict[int, _DxgiSource] = {}
         self._win: _WindowSource | None = None
-        self._failed: set[str] = set()
+        self._retry_at: dict[str, float] = {}     # method -> when to try it again after a failure
+        self._fails: dict[str, int] = {}
         self.active = "gdi"
         self.note = ""
+
+    RETRY_S = (3.0, 8.0, 20.0, 45.0)
+
+    def _ok(self, m: str) -> bool:
+        return time.monotonic() >= self._retry_at.get(m, 0.0)
+
+    def _fail(self, m: str, err) -> None:
+        """A failure (alt-tab, resolution change, a UAC prompt...) rests the method for a while, then it is tried again.
+        Giving up for good sent fullscreen games to the old method, which shows them black."""
+        n = self._fails.get(m, 0)
+        self._fails[m] = n + 1
+        self._retry_at[m] = time.monotonic() + self.RETRY_S[min(n, len(self.RETRY_S) - 1)]
+        self.note = str(err)
+
+    def _good(self, m: str) -> None:
+        self._fails.pop(m, None); self._retry_at.pop(m, None)
 
     # ---------- monitors ----------
     def _gdi_src(self) -> _GdiSource:
@@ -208,7 +239,7 @@ class Capturer:
              ) -> tuple[np.ndarray, dict]:
         """Returns (BGR image, absolute bbox dict). region is relative to the monitor.
         game=(hwnd, exe) is used by the "window" method."""
-        if self.method == "window" and not region and "window" not in self._failed:
+        if self.method == "window" and not region and self._ok("window"):
             got = self._grab_window(game)
             if got is not None:
                 return got
@@ -220,7 +251,7 @@ class Capturer:
             box = {"left": mon.left + x, "top": mon.top + y, "width": w, "height": h}
         else:
             box = {"left": mon.left, "top": mon.top, "width": mon.width, "height": mon.height}
-        if self.method in ("auto", "dxgi", "window") and "dxgi" not in self._failed and sys.platform == "win32":
+        if self.method in ("auto", "dxgi", "window") and self._ok("dxgi") and sys.platform == "win32":
             try:
                 src = self._dxgi.get(mon.index)
                 if src is None or (src.mon.width, src.mon.height, src.mon.left, src.mon.top) != (mon.width, mon.height, mon.left, mon.top):
@@ -228,9 +259,11 @@ class Capturer:
                 img = src.grab(box)
                 if img.size:
                     self.active = "dxgi"
+                    self._good("dxgi")
                     return img, box
             except Exception as e:
-                self._failed.add("dxgi"); self.note = str(e)
+                self._dxgi.pop(mon.index, None)
+                self._fail("dxgi", e)
         self.active = "gdi"
         return self._gdi_src().grab(box), box
 
@@ -254,10 +287,12 @@ class Capturer:
             if not img.size:
                 return None
             self.active = "window"
+            self._good("window")
             return img, {k: box[k] for k in ("left", "top", "width", "height")}
         except Exception as e:
-            self.note = str(e)
-            self._failed.add("window")
+            if self._win is not None:
+                self._win.close(); self._win = None
+            self._fail("window", e)
             return None
 
     def close(self):
@@ -270,63 +305,107 @@ class Capturer:
             self._gdi.close()
 
 
-def thumb(img: np.ndarray, width: int = 192) -> np.ndarray:
-    """Tiny grayscale copy used only to compare frames (cheap)."""
+def thumb(img: np.ndarray, width: int = 320) -> np.ndarray:
+    """Small grayscale copy, area-averaged: every pixel of the picture counts, so thin letters are not skipped
+    (sampling one pixel in ten, as before, missed most of the strokes of a subtitle)."""
     h, w = img.shape[:2]
-    step = max(1, w // width)
-    small = img[::step, ::step]
-    return (small[..., 0].astype(np.uint16) * 29 + small[..., 1].astype(np.uint16) * 150
-            + small[..., 2].astype(np.uint16) * 77 >> 8).astype(np.int16)
+    tw = max(8, min(width, w)); th = max(4, round(h * tw / w))
+    try:
+        import cv2  # shipped with rapidocr
+        small = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
+    except Exception:  # pragma: no cover - numpy fallback
+        fy, fx = max(1, h // th), max(1, w // tw)
+        small = img[:th * fy, :tw * fx].reshape(th, fy, tw, fx, -1).mean(axis=(1, 3))
+    small = np.asarray(small, dtype=np.float32)
+    return small[..., 0] * 0.114 + small[..., 1] * 0.587 + small[..., 2] * 0.299
+
+
+def cell_diff(a: np.ndarray, b: np.ndarray, cell: int) -> np.ndarray:
+    """Mean absolute change in each cell x cell square of two thumbnails."""
+    h, w = a.shape
+    gh, gw = max(1, h // cell), max(1, w // cell)
+    d = np.abs(a[:gh * cell, :gw * cell] - b[:gh * cell, :gw * cell])
+    return d.reshape(gh, cell, gw, cell).mean(axis=(1, 3))
 
 
 class ChangeDetector:
-    """Says when to run OCR.
+    """Says when to read the screen, and which part of it.
 
-    Text that appears on a still screen is read once it settles (stable_ms). In a game the picture rarely stands
-    still (camera, water, particles), so while it keeps changing it is also read every max_wait_ms: fast dialogue
-    and text over moving scenes are caught instead of waiting forever for a calm frame.
+    The picture is cut into small squares and each square is compared on its own. A new subtitle on a still background
+    changes a few squares a lot, which the old whole-picture average (0.2 for a new line on a 1080p screen, against a
+    threshold of 3) never noticed.
+
+    - New text on a still picture: read once it stops changing (stable_ms), only the band of rows that changed.
+    - A moving picture (camera, water, particles): read every max_wait_ms anyway, and never more often than min_gap_ms
+      (the pipeline raises it when reading is slow, so the reader never eats the game's processor).
+    - Changes are measured against the picture of the last read, so text that fades in slowly is caught too.
+    - Nothing seen for idle_s: one safety read of the whole picture.
     """
 
-    def __init__(self, sensitivity: float = 3.0, stable_ms: int = 120, max_wait_ms: int = 250):
+    CELL = 10            # thumbnail pixels per square (about 60 screen pixels on a 1080p screen)
+    MOVE_FRAC = 0.30     # this share of squares changing = the whole scene moves
+
+    def __init__(self, sensitivity: float = 3.0, stable_ms: int = 120, max_wait_ms: int = 250, idle_s: float = 1.5):
         self.sensitivity = sensitivity
         self.stable_ms = stable_ms
         self.max_wait_ms = max_wait_ms
+        self.min_gap_ms = 0.0
+        self.idle_s = idle_s
         self.prev: np.ndarray | None = None
+        self.ref: np.ndarray | None = None
         self.changing = False
         self.still_since = 0.0
         self.change_start = 0.0
         self.last_fire = -1e9
         self.force = True  # first frame is always read
+        self.band: tuple[int, int] | None = None   # rows (in image pixels) to read on this fire; None = all
 
-    def diff(self, t: np.ndarray) -> float:
-        if self.prev is None or self.prev.shape != t.shape:
-            return 255.0
-        return float(np.abs(t - self.prev).mean())
+    @property
+    def threshold(self) -> float:
+        # the old setting was a whole-picture average; one square needs a larger change to count
+        return max(6.0, float(self.sensitivity) * 2.5)
 
-    def _fire(self, now: float) -> bool:
+    def _fire(self, now: float, t: np.ndarray, mask: np.ndarray | None, img_h: int) -> bool:
         self.last_fire = now
+        self.ref = t
+        self.changing = False
+        self.band = None
+        if mask is not None and mask.any() and mask.mean() < self.MOVE_FRAC:
+            rows = np.nonzero(mask.any(axis=1))[0]
+            scale = img_h / t.shape[0]
+            y0 = max(0, int((rows.min() - 1) * self.CELL * scale))
+            y1 = min(img_h, int((rows.max() + 2) * self.CELL * scale))
+            if (y1 - y0) < img_h * 0.6:
+                self.band = (y0, y1)
         return True
 
     def update(self, img: np.ndarray, now: float) -> bool:
         t = thumb(img)
-        first = self.prev is None or self.prev.shape != t.shape
-        d = self.diff(t)
-        self.prev = t
+        h = img.shape[0]
+        first = self.ref is None or self.ref.shape != t.shape or self.prev is None or self.prev.shape != t.shape
+        prev, self.prev = self.prev, t
         if first or self.force:
             self.force = False
+            return self._fire(now, t, None, h)
+        thr = self.threshold
+        since_ref = cell_diff(t, self.ref, self.CELL) >= thr
+        if not since_ref.any():
             self.changing = False
-            return self._fire(now)
-        if d >= self.sensitivity:
-            if not self.changing:
-                self.changing, self.change_start = True, now
+            if self.idle_s and now - self.last_fire >= self.idle_s:
+                return self._fire(now, t, None, h)       # safety read: nothing must stay unread for long
+            return False
+        if not self.changing:
+            self.changing, self.change_start, self.still_since = True, now, now
+        gap_ok = (now - self.last_fire) * 1000 >= max(self.min_gap_ms, 0)
+        moving = bool((cell_diff(t, prev, self.CELL) >= thr).any())
+        if moving:
             self.still_since = now
             wait = self.max_wait_ms / 1000
-            if self.max_wait_ms and now - self.change_start >= wait and now - self.last_fire >= wait:
-                return self._fire(now)          # keeps moving: read anyway
+            if self.max_wait_ms and now - self.change_start >= wait and now - self.last_fire >= wait and gap_ok:
+                return self._fire(now, t, since_ref, h)       # keeps moving: read anyway
             return False
-        if self.changing and (now - self.still_since) * 1000 >= self.stable_ms:
-            self.changing = False
-            return self._fire(now)
+        if (now - self.still_since) * 1000 >= self.stable_ms and gap_ok:
+            return self._fire(now, t, since_ref, h)
         return False
 
     def trigger(self) -> None:

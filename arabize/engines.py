@@ -14,6 +14,7 @@ import urllib.request
 import hashlib
 from dataclasses import dataclass, replace
 
+from . import quality
 from .cache import Store
 from .config import LANG_NAMES_EN
 
@@ -34,10 +35,19 @@ LATENCY: dict[str, float] = {}            # host -> smoothed round trip of a req
 _LAT_LOCK = threading.Lock()
 
 
+IDLE_MAX_S = 25.0                         # a kept-alive socket unused this long may have been dropped silently
+
+
 def _take(scheme: str, host: str, timeout: float):
+    c = None
     with _IDLE_LOCK:
-        lst = _IDLE.get((scheme, host))
-        c = lst.pop() if lst else None
+        lst = _IDLE.get((scheme, host)) or []
+        while lst and c is None:
+            cand, t = lst.pop()
+            if time.monotonic() - t < IDLE_MAX_S:
+                c = cand
+            else:
+                _close(cand)                  # stale: a silent drop would cost a whole timeout
     if c is None:
         cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
         c = cls(host, timeout=timeout)
@@ -54,7 +64,7 @@ def _give(scheme: str, host: str, c) -> None:
     with _IDLE_LOCK:
         lst = _IDLE.setdefault((scheme, host), [])
         if len(lst) < _IDLE_MAX:
-            lst.append(c)
+            lst.append((c, time.monotonic()))
             return
     _close(c)
 
@@ -70,7 +80,7 @@ def _drop(scheme: str, host: str):
     """Forget every idle connection to a host (it is not answering)."""
     with _IDLE_LOCK:
         lst = _IDLE.pop((scheme, host), [])
-    for c in lst:
+    for c, _t in lst:
         _close(c)
 
 
@@ -131,6 +141,8 @@ def _http(url: str, data: bytes | None = None, headers: dict | None = None, time
         except (socket.timeout, TimeoutError, OSError) as e:
             _close(c)
             _drop(u.scheme, u.netloc)
+            if attempt == 0 and reused:   # an old socket that went dead: one fresh try at once
+                continue
             raise EngineError(f"تعذّر الاتصال: {e}", retryable=True, network=True)
         note_latency(u.netloc, (time.perf_counter() - t0) * 1000)
         if r.will_close:
@@ -223,6 +235,8 @@ def restore(text: str, mapping: dict[str, str]) -> str:
 class Engine:
     id = "base"
     smart = False
+    local = False          # runs on this computer (nothing is sent anywhere)
+    hedgeable = True       # may be started in parallel when the engine before it is slow
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -256,6 +270,7 @@ class GoogleFree(Engine):
 
 class MyMemory(Engine):
     id = "mymemory"
+    hedgeable = False      # small free daily quota: used only when the engines before it fail
     endpoint = "https://api.mymemory.translated.net/get"
     LIMIT = 480
 
@@ -363,6 +378,8 @@ class DeepL(Engine):
 
 ENGINES = {c.id: c for c in (GoogleFree, MyMemory, Claude, DeepL)}
 
+from . import local_mt  # noqa: E402,F401  registers the local engine in ENGINES (it needs Engine/EngineError above)
+
 
 def _split(text: str, limit: int) -> list[str]:
     if len(text) <= limit:
@@ -415,8 +432,12 @@ class Manager:
         self._lock = threading.Lock()
         self.overrides_endpoint: dict[str, str] = {}   # tests point engines at a local server
         self._pool = cf.ThreadPoolExecutor(max_workers=8, thread_name_prefix="engine")
+        # lines translated one by one wait on engine jobs: a pool of their own, so the two never block each other
+        self._lines_pool = cf.ThreadPoolExecutor(max_workers=6, thread_name_prefix="engine-line")
 
     def _engines(self) -> list[Engine]:
+        """Enabled engines in the user's order. Once the local engine is installed it comes alone, unless the user
+        allowed online engines as a backup: game text then never leaves the computer."""
         cfg = self.settings.data["engines"]
         out = []
         for eid in cfg.get("order", []):
@@ -427,6 +448,8 @@ class Manager:
                 e.endpoint = self.overrides_endpoint[eid]  # type: ignore[misc]
             if e.available():
                 out.append(e)
+        if any(e.local for e in out) and not cfg.get("online_fallback", False):
+            out = [e for e in out if e.local]
         return out
 
     # ---------- connection: warm up, keep warm, ping ----------
@@ -435,9 +458,15 @@ class Manager:
         return urllib.parse.urlsplit(getattr(e, "endpoint", "") or "").netloc
 
     def warmup(self) -> None:
-        """Open connections to the services in use before the first line arrives (runs in the background)."""
+        """Load the local model / open connections to the services in use before the first line (in the background)."""
         def run():
             for e in self._engines()[:2]:
+                if e.local:
+                    try:
+                        e.warmup()
+                    except Exception:
+                        pass
+                    continue
                 ep = getattr(e, "endpoint", "")
                 if ep:
                     open_connections(ep, 2, timeout=float(self.settings.data["engines"].get("timeout_s", 6)))
@@ -446,7 +475,8 @@ class Manager:
     def keep_warm(self) -> None:
         """Called every ~20 s while translating: a tiny request keeps the connection open (servers close idle ones)
         and refreshes the ping, so the next line does not pay for a new connection."""
-        engines = [e for e in self._engines() if not e.smart and self._rest_until.get(e.id, 0) <= time.time()]
+        engines = [e for e in self._engines() if not e.smart and not e.local and e.hedgeable
+                   and self._rest_until.get(e.id, 0) <= time.time()]
         if not engines:
             return
         e = engines[0]
@@ -459,7 +489,7 @@ class Manager:
         """Smoothed round trip (ms) to each enabled service that has been used, e.g. {"google": 84}."""
         out = {}
         for e in self._engines():
-            ms = LATENCY.get(self._host(e))
+            ms = LATENCY.get(self._host(e)) if not e.local else LATENCY.get("local")
             if ms is not None:
                 out[e.id] = int(round(ms))
         return out
@@ -468,14 +498,28 @@ class Manager:
         now = time.time()
         return {eid: ("rest" if self._rest_until.get(eid, 0) > now else "ok") for eid in ENGINES}
 
-    def translate(self, req: Request, use_memory: bool = True) -> Result:
-        """Memory first. Otherwise the first engine in the user's order; if it has not answered within HEDGE_S the
-        next one starts too and the first good answer wins, so one slow server never holds the subtitle back."""
+    # ---------- memory ----------
+    @staticmethod
+    def _mem_style(style: str, terms) -> str:
+        # a dictionary changes the answer, so it is part of the memory key
+        return style + ("|g:" + hashlib.md5(repr(terms).encode("utf-8")).hexdigest()[:10] if terms else "")
+
+    def lookup(self, req: Request) -> Result | None:
+        terms = terms_in(req.text, req.glossary)
+        hit = self.store.lookup(req.text, req.src, req.tgt, self._mem_style(req.style, terms))
+        if hit:
+            return Result(hit[0], hit[1].split(":")[-1], hit[1], None, 0.0)
+        return None
+
+    # ---------- translation ----------
+    def translate(self, req: Request, use_memory: bool = True, remember: bool = True) -> Result:
+        """Memory first. Otherwise the first engine in the user's order; if a network engine has not answered within
+        HEDGE_S the next one starts too and the first good answer wins, so one slow server never holds the subtitle
+        back. Every answer must pass quality.check(); a bad one counts as a failure of that engine."""
         t0 = time.perf_counter()
         terms = terms_in(req.text, req.glossary)
         req = replace(req, glossary=terms)
-        # a dictionary changes the answer, so it is part of the memory key
-        mem_style = req.style + ("|g:" + hashlib.md5(repr(terms).encode("utf-8")).hexdigest()[:10] if terms else "")
+        mem_style = self._mem_style(req.style, terms)
         if use_memory:
             hit = self.store.lookup(req.text, req.src, req.tgt, mem_style)
             if hit:
@@ -496,8 +540,9 @@ class Manager:
         if ready:
             launch()
         while pending:
-            hedge = self.HEDGE_S if nxt < len(ready) else None
-            done, _ = cf.wait(list(pending), timeout=hedge, return_when=cf.FIRST_COMPLETED)
+            can_hedge = (nxt < len(ready) and ready[nxt].hedgeable and not ready[nxt].local
+                         and all(e.hedgeable and not e.local for e in pending.values()))
+            done, _ = cf.wait(list(pending), timeout=self.HEDGE_S if can_hedge else None, return_when=cf.FIRST_COMPLETED)
             if not done:
                 launch()
                 continue
@@ -509,25 +554,84 @@ class Manager:
                     errors[eng.id] = str(e)
                     network.append(e.network)
                     self._failed(eng.id)
-                    if nxt < len(ready):
+                    if nxt < len(ready) and not pending:
                         launch()
                     continue
                 with self._lock:
                     self._fails[eng.id] = 0
-                self.store.put(req.text, req.src, req.tgt, mem_style, eng.id, out)
+                if remember:
+                    self.store.put(req.text, req.src, req.tgt, mem_style, eng.id, out)
                 return Result(out, eng.id, "engine", det, (time.perf_counter() - t0) * 1000)
+            if not pending and nxt < len(ready):
+                launch()
         raise AllEnginesFailed(errors, network=bool(errors) and all(network))
+
+    def translate_lines(self, texts: list[str], src: str, tgt: str, style: str = "gaming",
+                        context: tuple = (), glossary: tuple = ()) -> list[Result | None]:
+        """Several screen lines at once. Each line has its own memory entry (a line seen before costs nothing, even
+        next to new ones); the new lines go in one request and are split back. If the engine merges or splits lines,
+        each line is translated on its own, in parallel. A line no engine translated well comes back as None."""
+        out: list[Result | None] = [None] * len(texts)
+        todo = []
+        for i, t in enumerate(texts):
+            hit = self.lookup(Request(t, src, tgt, style, context, glossary)) if t.strip() else None
+            if hit:
+                out[i] = hit
+            elif t.strip():
+                todo.append(i)
+        if not todo:
+            return out
+        if len(todo) > 1 and all("\n" not in texts[i] for i in todo):
+            try:
+                res = self.translate(Request("\n".join(texts[i] for i in todo), src, tgt, style, context, glossary),
+                                     use_memory=False, remember=False)
+                parts = [p.strip() for p in res.text.split("\n") if p.strip()]
+            except AllEnginesFailed:
+                parts, res = [], None
+            if res is not None and len(parts) == len(todo):
+                bad = []
+                for i, p in zip(todo, parts):
+                    if quality.check(texts[i], p, tgt) is None:
+                        terms = terms_in(texts[i], glossary)
+                        self.store.put(texts[i], src, tgt, self._mem_style(style, terms), res.engine, p)
+                        out[i] = Result(p, res.engine, res.source, res.detected, res.ms)
+                    else:
+                        bad.append(i)
+                todo = bad
+        if todo:
+            futs = {i: self._lines_pool.submit(self.translate, Request(texts[i], src, tgt, style, context, glossary)) for i in todo}
+            last_err = None
+            for i, f in futs.items():
+                try:
+                    out[i] = f.result()
+                except AllEnginesFailed as e:
+                    last_err = e
+            # nothing at all came back because of the network/service: let the caller show that and retry soon.
+            # Lines refused by the checks stay None (not shown) instead.
+            if (last_err is not None and last_err.network and all(out[i] is None for i in todo)
+                    and len(todo) == len(texts)):
+                raise last_err
+        return out
 
     def _attempt(self, eng: "Engine", req: Request, terms) -> tuple[str, str | None]:
         last = None
         for attempt in range(len(self.RETRIES) + 1):
             try:
-                if terms and not eng.smart:
-                    # plain engines: hide the names behind tokens, translate, put the chosen names back
-                    masked, mapping = protect(req.text, terms)
+                if not eng.smart:
+                    # plain engines: buttons/placeholders become numbers and dictionary names become tokens, so
+                    # the engine cannot change them; both are put back after translation
+                    masked, keep = quality.mask_keep(req.text)
+                    mapping = {}
+                    if terms:
+                        masked, mapping = protect(masked, terms)
                     out, det = eng.translate(replace(req, text=masked))
-                    return restore(out, mapping), det
-                return eng.translate(req)          # smart engines get the dictionary in the prompt
+                    out = quality.unmask(restore(out, mapping), keep)
+                else:
+                    out, det = eng.translate(req)          # smart engines get the dictionary in the prompt
+                bad = quality.check(req.text, out, req.tgt)
+                if bad:
+                    raise EngineError(f"ترجمة غير سليمة ({bad})", retryable=False)
+                return out, det
             except EngineError as e:
                 last = e
                 if not e.retryable or attempt == len(self.RETRIES):

@@ -480,7 +480,7 @@ class OverlayLayers(QObject):
         out: dict[str, list[dict]] = {k: [] for k in styles.LAYER_IDS}
         for it in items:
             k = it.get("kind", "dialogue") if self.split else "dialogue"
-            if k not in out or not self.on.get(k, True):
+            if k not in out or k == "speech" or not self.on.get(k, True):
                 k = "dialogue"
             out[k].append(it)
         return out
@@ -488,12 +488,29 @@ class OverlayLayers(QObject):
     def in_place(self, items) -> bool:
         return self.place in ("cover", "above") and bool(items) and all(i.get("abs") for i in items)
 
+    def _show_speech(self, items: list[dict]) -> None:
+        """What is said out loud has its own layer, whatever the other text does."""
+        w = self.layers.get("speech")
+        if w is None:
+            return
+        if items and self.on.get("speech", True):
+            same = [(i.get("src"), i.get("tr")) for i in items] == [(i.get("src"), i.get("tr")) for i in self._last.get("speech", [])]
+            w.show_items(items, animate=not (same and w.isVisible()))
+            self._last["speech"] = items
+        else:
+            if w.isVisible():
+                w.clear()
+            self._last.pop("speech", None)
+
     def show_items(self, items: list[dict]) -> None:
+        speech = [i for i in items if i.get("kind") == "speech"]
+        items = [i for i in items if i.get("kind") != "speech"]
+        self._show_speech(speech)
         if self.in_place(items):
-            for w in self.layers.values():
-                if w.isVisible():
+            for k, w in self.layers.items():
+                if k != "speech" and w.isVisible():
                     w.clear(animate=False)
-            self._last = {}
+            self._last = {k: v for k, v in self._last.items() if k == "speech"}
             mode = self.place
             if mode == "cover" and not self.reader_cant_see_us():
                 # the text reader would see our window: covering the English would hide it from the reader too,
@@ -507,6 +524,8 @@ class OverlayLayers(QObject):
             self.inplace.clear()
         parts = self.distribute(items)
         for k, w in self.layers.items():
+            if k == "speech":
+                continue
             its = parts[k]
             if its:
                 # a layer whose text did not change keeps still instead of replaying its effect
@@ -514,7 +533,10 @@ class OverlayLayers(QObject):
                 w.show_items(its, animate=not (same and w.isVisible()))
             elif w.isVisible():
                 w.clear()
-        self._last = parts
+        keep = self._last.get("speech")
+        self._last = {k: v for k, v in parts.items() if k != "speech"}
+        if keep:
+            self._last["speech"] = keep
 
     def reader_cant_see_us(self) -> bool:
         """The screen picture the text is read from does not contain our subtitle windows."""

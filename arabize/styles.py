@@ -70,6 +70,7 @@ LAYERS = [
     ("quest", "المهمة", "الهدف الحالي ودفتر المهام"),
     ("choices", "الخيارات", "خيارات الرد والقوائم"),
     ("other", "نصوص أخرى", "تعليمات وإشعارات وعناوين"),
+    ("speech", "الكلام المسموع", "ترجمة ما يُقال بالصوت في اللعبة أو الفيديو"),
 ]
 LAYER_IDS = [k for k, *_ in LAYERS]
 ANCHORS = [
@@ -82,6 +83,7 @@ DEFAULT_LAYERS = {
     "quest": {"on": True, "anchor": "top-right", "offset": 40, "width_pct": 30, "scale": 0.8, "custom_pos": None},
     "choices": {"on": True, "anchor": "right", "offset": 60, "width_pct": 32, "scale": 0.9, "custom_pos": None},
     "other": {"on": True, "anchor": "top", "offset": 40, "width_pct": 50, "scale": 0.8, "custom_pos": None},
+    "speech": {"on": True, "anchor": "bottom", "offset": 200, "width_pct": 70, "scale": 0.95, "custom_pos": None},
 }
 
 # ---------------------------------------------------------------- templates

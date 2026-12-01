@@ -18,7 +18,7 @@ from . import styles
 
 APP_NAME_AR = "عرب لعبتك"
 APP_NAME_EN = "Arabize Game"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 
 def data_dir() -> Path:
@@ -46,6 +46,7 @@ LANG_NAMES_EN = {
 }
 
 ENGINE_INFO = {
+    "local": {"name": "المحرك المحلي (مجاني، بدون إنترنت)", "needs_key": False},
     "google": {"name": "Google (مجاني)", "needs_key": False},
     "mymemory": {"name": "MyMemory (مجاني)", "needs_key": False},
     "claude": {"name": "Claude (ذكي، يحتاج مفتاح API)", "needs_key": True},
@@ -79,6 +80,9 @@ DEFAULT_PROFILE = {
         "stable_ms": 250,           # text must stay still this long before it is read
         "sensitivity": 3.0,         # mean pixel change (0-255) that counts as "new text"
         "method": "auto",           # auto | dxgi | window (the game window, like OBS) | gdi
+        # screen zones of this game: [{"rect": [x, y, w, h] (physical pixels, relative to the monitor),
+        #   "kind": "dialogue" | "quest" | "choices" | "other" | "ignore"}]. With zones, only they are read.
+        "zones": [],
     },
     "ocr": {"engine": "auto", "min_conf": 0.55},
     "lang": {"src": "auto", "tgt": "ar"},
@@ -124,13 +128,17 @@ DEFAULT_SETTINGS = {
     "minimize_to_tray": True,
     "hotkeys": DEFAULT_HOTKEYS,
     "engines": {
-        "order": ["google", "mymemory", "claude", "deepl"],
-        "enabled": {"google": True, "mymemory": True, "claude": False, "deepl": False},
+        "order": ["local", "google", "mymemory", "claude", "deepl"],
+        "enabled": {"local": True, "google": True, "mymemory": False, "claude": False, "deepl": False},
+        # local engine: which model, where it runs, and whether online engines may step in when it fails
+        "local_model": "nllb-600m", "local_device": "cpu", "online_fallback": False,
         "claude_key": "", "claude_model": "claude-haiku-5-5",
         "deepl_key": "", "mymemory_email": "",
         "timeout_s": 6,
     },
     "profiles": {"default": DEFAULT_PROFILE},
+    # what is said out loud (game or video sound) -> text -> translation, all on this computer
+    "audio": {"on": False, "model": "whisper-base", "lang": "auto"},
     "templates": {},                # the user's own saved looks: id -> {name, desc, look}
     "performance": {"preset": "balanced", "gpu": False},   # light | balanced | high; gpu = OCR on the graphics card
     # performance readout over the game: which readings, and in which corner
@@ -217,6 +225,16 @@ class Settings:
         if data["active_profile"] not in data["profiles"]:
             data["active_profile"] = "default"
         data["hotkeys"] = deep_merge(DEFAULT_HOTKEYS, data.get("hotkeys", {}))
+        # 1.5: the local engine comes first for settings saved by older versions
+        eng = data["engines"]
+        order = [e for e in eng.get("order", []) if e in ENGINE_INFO]
+        if "local" not in order:
+            order.insert(0, "local")
+            eng.setdefault("enabled", {})["local"] = True
+        for e in ENGINE_INFO:
+            if e not in order:
+                order.append(e)
+        eng["order"] = order
         return data
 
     def save(self) -> None:

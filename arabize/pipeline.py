@@ -47,6 +47,7 @@ class LiveTranslator(QThread):
     metrics = Signal(dict)
 
     RETRY_OFFLINE_S = 3.0
+    RETRY_BAD_S = 30.0                 # a line no engine translated well is not asked for again for a while
     GROW_WAIT_S = 0.4                 # text still being typed out is re-translated at most this often
     KEEP_WARM_S = 20.0                 # idle this long: a tiny request keeps the connection to the service open
     SAME_TEXT = 0.92                   # OCR jitter: lines this similar are the same line
@@ -158,7 +159,11 @@ class LiveTranslator(QThread):
                 if cap.method != self._method(prof):
                     cap.close(); cap = Capturer(self._method(prof))
                 if cap.method == "window" and time.monotonic() - game_t > 2.0:   # look the game window up every 2 s
-                    game, game_t = find_game_window(prof.get("exe") or None), time.monotonic()
+                    # keep the last game while another program (Discord, a browser...) is in front for a moment
+                    found = find_game_window(prof.get("exe") or None)
+                    if found or prof.get("exe"):
+                        game = found
+                    game_t = time.monotonic()
                 img, box = cap.grab(c["monitor"], None if c["full"] else c["region"], game)
                 stats["capture"] = cap.active
                 stats["cap_ms"] = (time.perf_counter() - t0) * 1000
@@ -169,7 +174,14 @@ class LiveTranslator(QThread):
                     fire, self._force = True, False
                     self.reset_text()
                 if fire:
-                    self._read(img, box, prof, now)
+                    try:
+                        mon = cap.monitor(c["monitor"])
+                        origin = (mon.left, mon.top)
+                    except Exception:
+                        origin = (box["left"], box["top"])
+                    self._read(img, box, prof, now, band=detector.band, origin=origin)
+                    # reading is the expensive part: on a slow machine read less often while the picture moves
+                    detector.min_gap_ms = min(1500.0, self.stats["ocr_ms"] * 1.5)
                 self._retry_failed(prof)
                 self._flush_growing(prof)
                 self._publish()
@@ -203,12 +215,62 @@ class LiveTranslator(QThread):
             self.status.emit("running", f"تحوّلت القراءة إلى المحرك المدمج ({e})")
             return self._ocr.read(img)
 
-    def _read(self, img, box, prof, t_frame: float):
+    def _zones(self, prof, origin) -> tuple[list[dict], list[tuple]]:
+        """The user's screen zones as absolute rectangles: zones to read (each with the kind of text it holds) and
+        zones to ignore (score, ammo, minimap...)."""
+        read, ignore = [], []
+        ox, oy = origin
+        for z in prof["capture"].get("zones") or []:
+            r = z.get("rect")
+            if not r or len(r) != 4 or r[2] < 8 or r[3] < 8:
+                continue
+            rect = (ox + int(r[0]), oy + int(r[1]), int(r[2]), int(r[3]))
+            if z.get("kind") == "ignore":
+                ignore.append(rect)
+            else:
+                read.append({"rect": rect, "kind": z.get("kind") or "dialogue"})
+        return read, ignore
+
+    def _ocr_crop(self, img, prof, x: int, y: int, w: int, h: int):
+        """Read one part of the picture; line positions come back in whole-picture coordinates."""
+        H, W = img.shape[:2]
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(W, x + w), min(H, y + h)
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return []
+        lines = self._ocr_read(img[y0:y1, x0:x1], prof)
+        for l in lines:
+            l.x += x0; l.y += y0
+        return lines
+
+    def _read(self, img, box, prof, t_frame: float, band=None, origin=None):
+        """Read the text. With zones, only the zones (and only the ones that changed); otherwise the band of rows that
+        changed, or the whole picture. Lines outside what was read are kept as they were."""
         t0 = time.perf_counter()
-        lines = self._ocr_read(img, prof)
+        zones, ignore = self._zones(prof, origin or (box["left"], box["top"]))
+        H, W = img.shape[:2]
+        areas = None                       # absolute rectangles that were read (None = the whole picture)
+        forced: list[tuple[tuple, str]] = []
+        if zones:
+            lines, areas = [], []
+            for z in zones:
+                zx, zy, zw, zh = z["rect"]
+                x, y = zx - box["left"], zy - box["top"]
+                if band and not (y < band[1] and band[0] < y + zh):
+                    continue                # nothing changed in this zone
+                got = self._ocr_crop(img, prof, x, y, zw, zh)
+                lines += got
+                areas.append(z["rect"])
+                forced.append((z["rect"], z["kind"]))
+        elif band:
+            lines = self._ocr_crop(img, prof, 0, band[0], W, band[1] - band[0])
+            areas = [(box["left"], box["top"] + band[0], W, band[1] - band[0])]
+        else:
+            lines = self._ocr_read(img, prof)
         self.stats["ocr_ms"] = (time.perf_counter() - t0) * 1000
         self.stats["reads"] += 1
-        lines = [l for l in lines if not self._excluded(l, box)]
+        excl = list(self._exclusions) + ignore
+        lines = [l for l in lines if not self._excluded(l, box, excl)]
         blocks = group_lines(lines)
         items = []
         for b in blocks:
@@ -225,10 +287,19 @@ class LiveTranslator(QThread):
             items.append(it)
         for it, kind in zip(items, classify(items)):
             it["kind"] = kind
+            for rect, zk in forced:
+                if _center_in(it["abs"], rect):
+                    it["kind"] = zk            # the user said what this zone holds
+                    break
         now = time.monotonic()
         keys = []
         with self._lock:
             self._read_t = now
+            if areas is not None:
+                # a partial read: lines outside the parts that were read are still on screen
+                for s_ in self._seen.values():
+                    if not any(overlaps(s_["item"]["abs"], a) for a in areas):
+                        s_["last"] = now
             for it in items:
                 key = self._key_for(normalize_key((it["label"] + ": " if it["label"] else "") + it["src"]))
                 it["key"] = key
@@ -323,10 +394,15 @@ class LiveTranslator(QThread):
         was_offline, self._offline = self._offline, False
         prof = self.settings.profile
         with self._lock:
+            for k in keys:
+                self._inflight.discard(k)      # dropped lines (left the screen) are free again too
             for it in out:
+                self._inflight.discard(it["key"])
+                if it.get("bad"):
+                    self._fail_until[it["key"]] = time.monotonic() + self.RETRY_BAD_S
+                    continue
                 self._tr[it["key"]] = {"tr": it.get("tr", ""), "label_tr": it.get("label_tr", ""), "engine": engine, "source": source}
                 self._tr.move_to_end(it["key"])
-                self._inflight.discard(it["key"])
                 self._fail_until.pop(it["key"], None)
             while len(self._tr) > 600:
                 self._tr.popitem(last=False)
@@ -335,6 +411,10 @@ class LiveTranslator(QThread):
             self.stats["screen_to_text_ms"] = (time.monotonic() - first) * 1000
         self.stats["tr_ms"] = ms
         self.stats["translations"] += 1
+        out = [it for it in out if not it.get("bad")]
+        if not out:
+            self.status.emit("running", "يعمل — بانتظار نص جديد")
+            return
         tr_text = "\n".join((f"{it.get('label_tr') or it['label']}: " if it["label"] else "") + it.get("tr", "") for it in out)
         src_text = "\n".join((f"{it['label']}: " if it["label"] else "") + it["src"] for it in out)
         try:
@@ -437,43 +517,44 @@ class LiveTranslator(QThread):
         src, tgt, style = prof["lang"]["src"], prof["lang"]["tgt"], prof["translate"]["style"]
         ctx = tuple(self.context)
         gl = tuple((g.get("src", ""), g.get("tr", "")) for g in prof.get("glossary", []) if g.get("src") and g.get("tr"))
+        with self._lock:
+            # lines that left the screen while they waited are not worth a request any more
+            now = time.monotonic()
+            live = [it for it in items if it["key"] in self._seen and now - self._seen[it["key"]]["last"] < 4.0]
+            for it in items:
+                if it not in live:
+                    self._inflight.discard(it["key"])
+        if not live:
+            return [], "", ""
+        labels = sorted({it["label"] for it in live if it["label"]})
+        texts = [it["src"] for it in live] + labels
+        res = self.manager.translate_lines(texts, src, tgt, style, ctx, gl)
+        lab_tr = {lab: (r.text if r else lab) for lab, r in zip(labels, res[len(live):])}
         engine_used, source_used = "", ""
-        labels = [it["label"] for it in items if it["label"]]
-        # One request for the new lines and the speaker names together (one round trip), split back by line.
-        lines = [it["src"] for it in items] + labels
-        res = self.manager.translate(Request("\n".join(lines), src, tgt, style, ctx, gl))
-        parts = [p.strip() for p in res.text.split("\n") if p.strip()]
-        if len(parts) == len(lines):
-            for it, p in zip(items, parts):
-                it["tr"] = p
-            lab = iter(parts[len(items):])
-            for it in items:
-                if it["label"]:
-                    it["label_tr"] = next(lab, it["label"])
-            engine_used, source_used = res.engine, res.source
-        else:  # the engine merged/split lines: translate line by line, in parallel
-            def one(text, c=ctx):
-                return self.manager.translate(Request(text, src, tgt, style, c, gl))
-            futs = [self._pool_lines.submit(one, it["src"]) for it in items]
-            lfuts = {id(it): self._pool_lines.submit(one, it["label"], ()) for it in items if it["label"]}
-            for it, f in zip(items, futs):
-                r = f.result()
-                it["tr"], engine_used, source_used = r.text, r.engine, r.source
-            for it in items:
-                if it["label"]:
-                    it["label_tr"] = lfuts[id(it)].result().text.strip() or it["label"]
-        for it in items:
+        for it, r in zip(live, res[:len(live)]):
+            if r is None:
+                it["tr"] = ""                      # no engine gave a good translation: show nothing, never a bad one
+                it["bad"] = True
+                continue
+            it["tr"] = r.text
+            it["label_tr"] = lab_tr.get(it["label"], it["label"]) if it["label"] else ""
+            engine_used, source_used = r.engine, r.source
+        for it in live:
             self.context.append((it["label"] + ": " if it["label"] else "") + it["src"])
-        return items, engine_used, source_used
+        return live, engine_used, source_used
 
-    _pool_lines = cf.ThreadPoolExecutor(max_workers=6, thread_name_prefix="translate-line")
-
-    def _excluded(self, line, box) -> bool:
-        if not self._exclusions:
+    def _excluded(self, line, box, rects=None) -> bool:
+        rects = self._exclusions if rects is None else rects
+        if not rects:
             return False
         cx = box["left"] + line.x + line.w / 2
         cy = box["top"] + line.y + line.h / 2
-        return any(x <= cx <= x + w and y <= cy <= y + h for x, y, w, h in self._exclusions)
+        return any(x <= cx <= x + w and y <= cy <= y + h for x, y, w, h in rects)
+
+
+def _center_in(r, rect) -> bool:
+    cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+    return rect[0] <= cx <= rect[0] + rect[2] and rect[1] <= cy <= rect[1] + rect[3]
 
 
 def _ocr_lang(src: str) -> str:
