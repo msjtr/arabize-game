@@ -131,7 +131,7 @@ DEFAULT_SETTINGS = {
         "order": ["local", "google", "mymemory", "claude", "deepl"],
         "enabled": {"local": True, "google": True, "mymemory": False, "claude": False, "deepl": False},
         # local engine: which model, where it runs, and whether online engines may step in when it fails
-        "local_model": "nllb-600m", "local_device": "cpu", "online_fallback": False,
+        "local_model": "opus-en-ar", "local_device": "cpu", "online_fallback": False,
         "claude_key": "", "claude_model": "claude-haiku-5-5",
         "deepl_key": "", "mymemory_email": "",
         "timeout_s": 6,

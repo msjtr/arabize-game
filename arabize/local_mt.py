@@ -66,8 +66,10 @@ class _Model:
                 batch.append([FLORES[lang]] + toks + ["</s>"])
                 prefix.append([FLORES[tgt]])
             else:
+                # a short English line can look French or Spanish to the guesser: only another alphabet is refused
                 lang = src if src != "auto" else quality.detect(line)
-                if lang != "en" or tgt != "ar":
+                other_script = lang in ("ar", "fa", "ur", "ru", "uk", "ja", "ko", "zh-CN", "zh-TW", "hi", "th")
+                if tgt != "ar" or (src != "auto" and src != "en") or other_script:
                     raise EngineError("نموذج Opus-MT يترجم من الإنجليزية إلى العربية فقط", retryable=False)
                 batch.append(([self.prefix] if self.prefix else []) + toks + ["</s>"])
         longest = max((len(b) for b in batch), default=8)
@@ -127,8 +129,8 @@ class LocalEngine(Engine):
     hedgeable = False
 
     def model_id(self) -> str:
-        m = self.cfg.get("local_model") or "nllb-600m"
-        return m if m in models.CATALOG and models.CATALOG[m]["kind"] in ("nllb", "marian") else "nllb-600m"
+        m = self.cfg.get("local_model") or "opus-en-ar"
+        return m if m in models.CATALOG and models.CATALOG[m]["kind"] in ("nllb", "marian") else "opus-en-ar"
 
     def available(self) -> bool:
         return models.installed(self.model_id())

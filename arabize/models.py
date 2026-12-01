@@ -22,10 +22,10 @@ USER_AGENT = "ArabizeGame-models/1.5"
 CATALOG = {
     # translation (CTranslate2, int8)
     "nllb-600m": {"file": "nllb-200-distilled-600M-int8.zip", "kind": "nllb", "approx_mb": 640,
-                  "name": "NLLB-200 من Meta — جودة أعلى، يدعم كل لغات البرنامج",
+                  "name": "NLLB-200 من Meta — لكل لغات البرنامج (فرنسي، ياباني...)، أبطأ",
                   "license": "CC-BY-NC 4.0 (استخدام غير تجاري)"},
     "opus-en-ar": {"file": "opus-mt-en-ar-int8.zip", "kind": "marian", "approx_mb": 80,
-                   "name": "Opus-MT إنجليزي ← عربي — أخف وأسرع، للإنجليزية فقط",
+                   "name": "Opus-MT إنجليزي ← عربي — الأسرع والأخف (مُوصى به للألعاب الإنجليزية)",
                    "license": "CC-BY 4.0"},
     # speech to text (faster-whisper / CTranslate2)
     "whisper-base": {"file": "faster-whisper-base.zip", "kind": "whisper", "approx_mb": 145,
