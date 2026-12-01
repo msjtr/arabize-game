@@ -6,12 +6,12 @@ import datetime as dt
 import os
 import sys
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
+                               QMessageBox, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from .. import styles
@@ -225,6 +225,29 @@ class ScreensPage(Page):
         l.addWidget(hint("نصيحة: تحديد منطقة الحوار أو الترجمة فقط أسرع وأدق، ويقلل استهلاك الجهاز."))
         self.v.addWidget(c)
 
+        cz, lz = card()
+        lz.addWidget(title("تقسيم الشاشة — مناطق اللعبة", "crop"))
+        lz.addWidget(hint("ارسم على شاشة اللعبة مكان الحوار والمهمة والخيارات، ومناطق يتجاهلها البرنامج مثل النقاط والذخيرة "
+                          "والخريطة. مع المناطق لا يُقرأ إلا ما تغيّر داخلها، فتصير القراءة أسرع وأدق، وتذهب ترجمة كل منطقة "
+                          "إلى مكانها من «المظهر ← الطبقات». تُحفظ المناطق لكل لعبة."))
+        zb = QHBoxLayout()
+        self.zone_kind = QComboBox()
+        for k in ("dialogue", "quest", "choices", "other", "ignore"):
+            self.zone_kind.addItem(ctrl.ZONE_NAMES[k], k)
+        zb.addWidget(self.zone_kind, 1)
+        add = QPushButton(icons.icon("crop", "#1A1204"), "  ارسم منطقة"); add.setObjectName("Primary")
+        add.clicked.connect(lambda: ctrl.add_zone(self.zone_kind.currentData()))
+        zb.addWidget(add)
+        lz.addLayout(zb)
+        self.zone_list = QListWidget(); self.zone_list.setMaximumHeight(140)
+        lz.addWidget(self.zone_list)
+        zr = QHBoxLayout()
+        rm = QPushButton("حذف المحددة"); rm.clicked.connect(lambda: ctrl.remove_zone(self.zone_list.currentRow()))
+        clr = QPushButton("حذف كل المناطق"); clr.clicked.connect(ctrl.clear_zones)
+        zr.addWidget(rm); zr.addWidget(clr); zr.addStretch(1)
+        lz.addLayout(zr)
+        self.v.addWidget(cz)
+
         c2, l2 = card()
         l2.addWidget(title("مكان عرض الترجمة — شاشة أو تلفزيون", "tv"))
         self.out_screen = QComboBox(); self.out_screen.currentIndexChanged.connect(self._pick_out)
@@ -285,6 +308,10 @@ class ScreensPage(Page):
             mons = []
         self.map.set_data(mons, c["monitor"], None if c["full"] else c["region"])
         self.b_full.setChecked(c["full"]); self.b_region.setChecked(not c["full"])
+        self.zone_list.clear()
+        for z in c.get("zones") or []:
+            r = z.get("rect") or [0, 0, 0, 0]
+            self.zone_list.addItem(f"{self.ctrl.ZONE_NAMES.get(z.get('kind'), z.get('kind'))} — {r[2]}×{r[3]} عند ({r[0]}، {r[1]})")
         self.region_lbl.setText("يقرأ الشاشة كاملة." if c["full"] or not c["region"] else
                                 f"المنطقة المحددة: {c['region'][2]}×{c['region'][3]} بكسل عند ({c['region'][0]}، {c['region'][1]}).")
         self.out_screen.blockSignals(True); self.out_screen.clear()
@@ -449,7 +476,8 @@ class LookPage(Page):
         ll.addLayout(dl)
         ll.addWidget(row("المكان", self.anchor)); ll.addWidget(row("البعد عن الحافة", self.offset)); ll.addWidget(row("العرض", self.width))
         self.layer_w: dict[str, dict] = {}
-        for k, ic, hue in (("quest", "flag", "coral"), ("choices", "list", "cyan"), ("other", "info", "slate")):
+        for k, ic, hue in (("quest", "flag", "coral"), ("choices", "list", "cyan"), ("other", "info", "slate"),
+                           ("speech", "chat", "violet")):
             box = QFrame(); box.setObjectName("LayerBox"); bl = QVBoxLayout(box); bl.setContentsMargins(12, 10, 12, 10); bl.setSpacing(6)
             head = self._layer_head(k, ic, hue)
             on = QCheckBox(); on.toggled.connect(lambda b, k=k: self._l(k, "on", b)); head.addWidget(on)
@@ -647,6 +675,89 @@ class LookPage(Page):
 
 
 # ======================================================================= engines
+class ModelBox(QFrame):
+    """Choose an offline model, download it once (checked against its published fingerprint), see that it is ready."""
+    progressed = Signal(int, int)
+    done = Signal(str)                      # "" = ready, otherwise the reason it failed
+
+    def __init__(self, ids: list[str], get_current, set_current, on_ready=None):
+        super().__init__()
+        from .. import models
+        self.models = models
+        self.get_current, self.set_current, self.on_ready = get_current, set_current, on_ready
+        v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(6)
+        self.pick = QComboBox()
+        for mid in ids:
+            info = models.CATALOG[mid]
+            self.pick.addItem(f"{info['name']} (حوالي {info['approx_mb']} م.ب)", mid)
+        self.pick.currentIndexChanged.connect(self._picked)
+        v.addWidget(self.pick)
+        h = QHBoxLayout()
+        self.state = QLabel(""); self.state.setWordWrap(True)
+        self.btn = QPushButton(icons.icon("download", "#1A1204"), "  تنزيل النموذج"); self.btn.setObjectName("Primary")
+        self.btn.clicked.connect(self._download)
+        self.rm = QPushButton("حذف"); self.rm.clicked.connect(self._remove)
+        h.addWidget(self.state, 1); h.addWidget(self.rm); h.addWidget(self.btn)
+        v.addLayout(h)
+        self.bar = QProgressBar(); self.bar.setRange(0, 1000); self.bar.setTextVisible(False); self.bar.hide()
+        v.addWidget(self.bar)
+        self.progressed.connect(self._progress)
+        self.done.connect(self._done)
+        self.refresh()
+
+    def current(self) -> str:
+        return self.pick.currentData()
+
+    def refresh(self):
+        self.pick.blockSignals(True)
+        self.pick.setCurrentIndex(max(0, self.pick.findData(self.get_current())))
+        self.pick.blockSignals(False)
+        mid = self.current()
+        ok = self.models.installed(mid)
+        lic = self.models.CATALOG[mid].get("license", "")
+        if ok:
+            mb = self.models.size_on_disk(mid) / 1e6
+            self.state.setText(f"<b style='color:{theme.OK}'>✓ جاهز على جهازك</b> — {mb:.0f} م.ب، يعمل بدون إنترنت. الترخيص: {lic}")
+        else:
+            self.state.setText(f"غير منزَّل بعد. يُنزَّل مرة واحدة ويُتحقق من بصمته قبل استخدامه. الترخيص: {lic}")
+        self.btn.setVisible(not ok); self.rm.setVisible(ok)
+
+    def _picked(self, _):
+        self.set_current(self.current())
+        self.refresh()
+
+    def _download(self):
+        mid = self.current()
+        self.btn.setEnabled(False); self.bar.setValue(0); self.bar.show()
+        self.state.setText("جارٍ التنزيل…")
+
+        def run():
+            try:
+                self.models.download(mid, progress=lambda d, t: self.progressed.emit(d, t))
+                self.done.emit("")
+            except Exception as e:
+                self.done.emit(str(e))
+        import threading
+        threading.Thread(target=run, daemon=True, name="model-download").start()
+
+    def _progress(self, d, t):
+        if t:
+            self.bar.setValue(int(d * 1000 / t))
+            self.state.setText(f"جارٍ التنزيل… {d / 1e6:.0f} من {t / 1e6:.0f} م.ب")
+
+    def _done(self, err):
+        self.btn.setEnabled(True); self.bar.hide()
+        self.refresh()
+        if err:
+            self.state.setText(f"<span style='color:{theme.WARN}'>لم يكتمل: {err}</span>")
+        elif self.on_ready:
+            self.on_ready(self.current())
+
+    def _remove(self):
+        self.models.remove(self.current())
+        self.refresh()
+
+
 class EnginesPage(Page):
     title_text = "المحركات واللغة"
 
@@ -675,6 +786,40 @@ class EnginesPage(Page):
         self.ocr.currentIndexChanged.connect(lambda _: self.save("ocr.engine", self.ocr.currentData(), "restart"))
         l.addWidget(self.advanced(row("محرك قراءة النص (OCR)", self.ocr)))
         self.v.addWidget(c)
+
+        cl, ll = card(True); ll.addWidget(title("الترجمة المحلية — مجانية وبدون إنترنت", "spark"))
+        ll.addWidget(hint("نموذج ترجمة يعمل على جهازك: لا مفتاح ولا اشتراك، ونصوص اللعبة لا تخرج من الكمبيوتر. "
+                          "كل ترجمة تُفحص قبل عرضها (الأرقام والأزرار والأسماء)، ولا تُعرض ترجمة غير سليمة."))
+        e0 = s.data["engines"]
+        self.local_box = ModelBox(["nllb-600m", "opus-en-ar"], lambda: ctrl.settings.data["engines"].get("local_model", "nllb-600m"),
+                                  self._set_local_model, lambda _m: (self.ctrl.restart_if_running(), self._local_state()))
+        ll.addWidget(self.local_box)
+        self.local_dev = QComboBox()
+        self.local_dev.addItem("المعالج (CPU) — لا يزاحم اللعبة على كرت الشاشة", "cpu")
+        self.local_dev.addItem("كرت الشاشة إن وُجد (NVIDIA)، وإلا المعالج", "auto")
+        self.local_dev.setCurrentIndex(max(0, self.local_dev.findData(e0.get("local_device", "cpu"))))
+        self.local_dev.currentIndexChanged.connect(lambda _: self._eng_restart("local_device", self.local_dev.currentData()))
+        ll.addWidget(self.advanced(row("يعمل على", self.local_dev)))
+        self.online_fb = QCheckBox(); self.online_fb.setChecked(bool(e0.get("online_fallback", False)))
+        self.online_fb.toggled.connect(lambda b: self._eng("online_fallback", bool(b)))
+        ll.addWidget(row("محرك احتياطي عبر الإنترنت", self.online_fb,
+                         "إذا تعذّرت الترجمة المحلية لسطر ما، يجرّب المحركات المفعّلة أدناه (مثل Google). مطفأ افتراضياً."))
+        self.local_now = hint(""); ll.addWidget(self.local_now)
+        self.v.addWidget(cl)
+
+        ca, la = card(); la.addWidget(title("الكلام المسموع — ترجمة الصوت", "spark"))
+        la.addWidget(hint("يسمع صوت الجهاز (اللعبة أو الفيديو) بدون ميكروفون، ويميّز الكلام عن الموسيقى والمؤثرات، ثم يكتبه "
+                          "ويترجمه على جهازك ويعرضه في «طبقة الكلام المسموع». يبدأ مع «ابدأ الترجمة»."))
+        a0 = s.data.get("audio", {})
+        self.audio_on = QCheckBox(); self.audio_on.setChecked(bool(a0.get("on")))
+        self.audio_on.toggled.connect(self._audio_on)
+        la.addWidget(row("ترجمة الكلام المسموع", self.audio_on))
+        self.audio_box = ModelBox(["whisper-base", "whisper-small"], lambda: ctrl.settings.data.get("audio", {}).get("model", "whisper-base"),
+                                  lambda m: self._audio("model", m), lambda _m: self._restart_audio())
+        la.addWidget(self.audio_box)
+        la.addWidget(hint("ملاحظة: يسمع كل ما يخرج من سماعات الجهاز. اخفض صوت ديسكورد أو الموسيقى الخارجية أثناء اللعب "
+                          "حتى لا تُترجم. تظهر الترجمة بعد ثانية إلى ثانيتين من نهاية الجملة."))
+        self.v.addWidget(ca)
 
         c2, l2 = card(); l2.addWidget(title("محركات الترجمة — بالترتيب", "spark"))
         l2.addWidget(hint("يجرّب البرنامج المحرك الأول، وإن تعطل أو انقطع ينتقل تلقائياً للذي بعده. فعّل المحركات التي تريدها ورتّبها بالأسهم."))
@@ -738,6 +883,49 @@ class EnginesPage(Page):
             it.setCheckState(Qt.Checked if e["enabled"].get(eid) else Qt.Unchecked)
             self.list.addItem(it)
         self.list.blockSignals(False)
+        self.local_box.refresh(); self.audio_box.refresh(); self._local_state()
+
+    def _set_local_model(self, m):
+        self.ctrl.settings.set("engines.local_model", m)
+        from .. import local_mt
+        local_mt.unload()
+        self.ctrl.restart_if_running()
+        self._local_state()
+
+    def _eng_restart(self, key, val):
+        self.ctrl.settings.set(f"engines.{key}", val)
+        from .. import local_mt
+        local_mt.unload()
+        self.ctrl.restart_if_running()
+
+    def _local_state(self):
+        from .. import local_mt, models
+        e = self.ctrl.settings.data["engines"]
+        mid = e.get("local_model", "nllb-600m")
+        if not models.installed(mid):
+            self.local_now.setText("حتى تنزيل النموذج يُستخدم محرك Google المجاني عبر الإنترنت.")
+            return
+        st = local_mt.STATUS
+        if st.get("loaded") and st.get("model") == mid:
+            dev = "كرت الشاشة" if st.get("device") == "cuda" else "المعالج"
+            note = f" — {st['error']}" if st.get("error") else ""
+            self.local_now.setText(f"المحرك المحلي محمَّل ويعمل على {dev}{note}.")
+        elif st.get("error") and st.get("model") == mid:
+            self.local_now.setText(f"<span style='color:{theme.WARN}'>تعذّر تشغيل النموذج: {st['error']}</span>")
+        else:
+            self.local_now.setText("النموذج جاهز، ويُحمَّل في الذاكرة عند بدء الترجمة.")
+
+    def _audio(self, key, val):
+        self.ctrl.settings.set("audio", {**self.ctrl.settings.data.get("audio", {}), key: val})
+
+    def _audio_on(self, on):
+        self._audio("on", bool(on))
+        self._restart_audio()
+
+    def _restart_audio(self):
+        self.ctrl.stop_audio()
+        if self.ctrl.running:
+            self.ctrl.start_audio()
 
     def _eng(self, key, val):
         self.ctrl.settings.set(f"engines.{key}", val)
