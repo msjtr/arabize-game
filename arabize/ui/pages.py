@@ -791,7 +791,7 @@ class EnginesPage(Page):
         ll.addWidget(hint("نموذج ترجمة يعمل على جهازك: لا مفتاح ولا اشتراك، ونصوص اللعبة لا تخرج من الكمبيوتر. "
                           "كل ترجمة تُفحص قبل عرضها (الأرقام والأزرار والأسماء)، ولا تُعرض ترجمة غير سليمة."))
         e0 = s.data["engines"]
-        self.local_box = ModelBox(["nllb-600m", "opus-en-ar"], lambda: ctrl.settings.data["engines"].get("local_model", "nllb-600m"),
+        self.local_box = ModelBox(["opus-en-ar", "nllb-600m"], lambda: ctrl.settings.data["engines"].get("local_model", "opus-en-ar"),
                                   self._set_local_model, lambda _m: (self.ctrl.restart_if_running(), self._local_state()))
         ll.addWidget(self.local_box)
         self.local_dev = QComboBox()
@@ -901,7 +901,7 @@ class EnginesPage(Page):
     def _local_state(self):
         from .. import local_mt, models
         e = self.ctrl.settings.data["engines"]
-        mid = e.get("local_model", "nllb-600m")
+        mid = e.get("local_model", "opus-en-ar")
         if not models.installed(mid):
             self.local_now.setText("حتى تنزيل النموذج يُستخدم محرك Google المجاني عبر الإنترنت.")
             return
