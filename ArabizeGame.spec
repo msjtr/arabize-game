@@ -12,6 +12,26 @@ for pkg in ("rapidocr_onnxruntime", "openvr", "ctranslate2", "sentencepiece", "f
         ("windows_capture", "pyaudiowpatch") if sys.platform == "win32" else ()):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hidden += h
+# Wheels repaired by delvewheel keep their DLLs in a sibling "<package>.libs" folder that collect_all() misses
+# (sentencepiece: "DLL load failed" in the packed exe). Bring those folders along at the same relative place.
+import glob
+import importlib.util
+import os
+
+
+def _delvewheel_libs(pkg):
+    try:
+        spec = importlib.util.find_spec(pkg)
+    except Exception:
+        return []
+    if not spec or not spec.origin:
+        return []
+    libs = os.path.join(os.path.dirname(os.path.dirname(spec.origin)), f"{pkg}.libs")
+    return [(f, f"{pkg}.libs") for f in glob.glob(os.path.join(libs, "*")) if os.path.isfile(f)]
+
+
+for pkg in ("sentencepiece", "ctranslate2", "av", "tokenizers", "pyaudiowpatch", "onnxruntime", "numpy"):
+    binaries += _delvewheel_libs(pkg)
 # PresentMon (Intel, MIT) for the FPS readout, when the build fetched it (see the CI workflow / build_windows.bat)
 import os
 if os.path.isfile("vendor/PresentMon.exe"):
