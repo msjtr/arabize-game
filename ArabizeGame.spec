@@ -6,7 +6,10 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 datas = [("arabize/assets", "arabize/assets")]
 binaries, hidden = [], []
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
-for pkg in ("rapidocr_onnxruntime", "openvr") + (("windows_capture",) if sys.platform == "win32" else ()):
+# 1.5: offline translation and speech (ctranslate2 runtime, sentencepiece, faster-whisper with its Silero VAD model,
+# PyAV and tokenizers that faster-whisper imports, PyAudioWPatch for the PC sound)
+for pkg in ("rapidocr_onnxruntime", "openvr", "ctranslate2", "sentencepiece", "faster_whisper", "av", "tokenizers") + (
+        ("windows_capture", "pyaudiowpatch") if sys.platform == "win32" else ()):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hidden += h
 # PresentMon (Intel, MIT) for the FPS readout, when the build fetched it (see the CI workflow / build_windows.bat)

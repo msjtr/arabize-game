@@ -10,6 +10,12 @@ windows-capture>=2.0.1 ; sys_platform == "win32"
 numpy>=1.26
 pynput>=1.7.6
 psutil>=5.9
+# 1.5 offline translation (NLLB / Opus-MT on CTranslate2) and speech (faster-whisper, Silero VAD)
+ctranslate2>=4.5,<5
+sentencepiece>=0.2
+faster-whisper>=1.1,<2
+# sound of the PC (WASAPI loopback) for translating what is said out loud
+PyAudioWPatch>=0.2.12 ; sys_platform == "win32"
 openvr>=1.26
 # Windows OCR (lightest engine, uses Windows language packs)
 winrt-runtime>=2.0 ; sys_platform == "win32"
