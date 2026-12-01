@@ -18,7 +18,7 @@ from . import styles
 
 APP_NAME_AR = "عرب لعبتك"
 APP_NAME_EN = "Arabize Game"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 
 def data_dir() -> Path:
@@ -332,6 +332,10 @@ def _migrate_profile(prof: dict, raw: dict) -> dict:
         scr["fx_ms"] = int(raw_scr["fade_ms"]) or 0
         scr["fx_in"] = scr["fx_out"] = "fade" if scr["fx_ms"] else "none"
     scr.pop("fade_ms", None)
+    # 1.5.1: the speech layer of 1.5.0 sat in a small box; it becomes a full-width bar along the bottom
+    sp = (scr.get("layers") or {}).get("speech")
+    if isinstance(sp, dict) and sp.get("width_pct") == 70 and sp.get("offset") == 200:
+        sp.update(width_pct=100, offset=10)
     if raw_scr and "template" not in raw_scr:
         scr["template"] = "custom"          # an old profile keeps its look; no built-in template is "selected"
     scr["font_family"] = styles.normalize_font(scr.get("font_family"))
