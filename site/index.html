@@ -895,7 +895,7 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
         <label class="lvlang" id="lvVoiceBox" hidden>الصوت<select id="lvVoiceSel" aria-label="صوت القراءة"></select></label>
         <button class="tb danger" id="lvStop"><svg class="ic sm"><use href="#i-sq"/></svg>إيقاف</button>
       </div>
-      <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 40 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
+      <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 60 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
       <p class="lvhint lvsteps" id="lvSteps">«ابدأ الترجمة فوق اللعبة» يفتح نافذة صغيرة تبقى فوق كل البرامج. اضغط فيها «اختر نافذة اللعبة»، واختر اللعبة، ثم ضع النافذة الصغيرة فوق اللعبة. يعمل على Chrome وEdge في الكمبيوتر، والأفضل أن تكون اللعبة في وضع «نافذة» أو «بلا حواف».</p>
       <p class="lvhint" id="lvHint" hidden>الترجمة العربية تظهر أسفل المعاينة تلقائياً. لمشاهدتها كبيرة اضغط «ملء الشاشة مع الترجمة»، أو «شريط عائم» ليبقى الشريط فوق يوتيوب أو اللعبة (اسحبه من حافته العليا إلى أسفل الشاشة). التحكم بالفيديو (تشغيل، إيقاف، تقديم) يكون من تبويبه الأصلي.</p>
       <div class="lvphone" id="lvPhone" hidden>
@@ -1892,7 +1892,7 @@ $("clear").onclick=()=>{$("input").value="";$("output").value="";onInput();outCo
 async function readFrame(sample,blob,t,signal,skipIf){
   const raw=await sample.readImage(blob,t,{signal,skipIf});if(raw&&raw.same)return raw;
   return {lang:normLang(raw&&raw.lang),scene:"",blocks:cleanBlocks(raw)}}
-const LV={ocr:true,stream:null,timer:0,prev:null,changed:false,still:0,busy:false,seen:"",lines:[],region:store.get("ag_lvreg",null),kind:"",pip:null,pipCanvas:null,ctl:null,sel:false};
+const LV={ocr:true,stream:null,timer:0,prev:null,changed:false,still:0,busy:false,seen:"",lines:[],region:null,kind:"",pip:null,pipCanvas:null,ctl:null,sel:false};
 const normKey=t=>(t||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 function similar(a,b){a=normKey(a);b=normKey(b);if(!a||!b)return a===b;if(a===b)return true;
   const bg=s=>{const m=new Map();for(let i=0;i<s.length-1;i++){const k=s.slice(i,i+2);m.set(k,(m.get(k)||0)+1)}return m};
@@ -1966,7 +1966,8 @@ $("lvFs").onclick=async()=>{const st=$("lvStage");try{if(document.fullscreenElem
   for(const o of src.options)if(o.value!=="auto")ls.add(new Option(o.text,o.value));
   for(const o of tgt.options)lt.add(new Option(o.text,o.value));
   const sync=()=>{ls.value=[...ls.options].some(o=>o.value===src.value)?src.value:"auto";lt.value=tgt.value};
-  ls.onchange=()=>{src.value=ls.value;src.dispatchEvent(new Event("change"));LV.seen=""};
+  ls.onchange=()=>{src.value=ls.value;src.dispatchEvent(new Event("change"));LV.seen="";
+    const en=ls.value==="auto"||ls.value==="en";if(AU.worker&&AU.english!==en){AU.worker.terminate();AU.worker=null;AU.ready=null;if(AU.ctx)auWorker().catch(()=>{})}};
   lt.onchange=()=>{tgt.value=lt.value;tgt.dispatchEvent(new Event("change"));LV.seen=""};
   src.addEventListener("change",sync);tgt.addEventListener("change",sync);sync()})();
 function liveFrame(){let v=$("lvVideo");if(document.hidden&&LV.pip&&!LV.pip.closed){const pv=LV.pip.document.getElementById("v");if(pv&&pv.videoWidth)v=pv}
@@ -2035,13 +2036,16 @@ const prog=p=>{if(p&&p.status==="progress"&&p.total)self.postMessage({type:"prog
 self.onmessage=async e=>{const m=e.data;
   try{
     if(m.type==="load"){
-      // graphics card: Whisper base. Processor only (most browsers): Whisper tiny, which keeps up with live speech
-      // (measured in Chrome without WebGPU: 6.9 s for 11 s of speech with tiny, 11.9 s with base)
+      // English (or "auto"): Moonshine, made for live speech: it works on the real length of the sentence instead of a
+      // fixed 30 s window (measured in Chrome without WebGPU: 1.1 s for a 3 s sentence, against 4 to 7 s for Whisper)
+      if(m.english){asr=await pipeline("automatic-speech-recognition","onnx-community/moonshine-base-ONNX",{device:"wasm",dtype:"q8",progress_callback:prog});dev="moonshine";
+        self.postMessage({type:"ready",device:dev});return}
+      // other languages: Whisper (base on the graphics card, tiny on the processor)
       if(m.webgpu){try{asr=await pipeline("automatic-speech-recognition","onnx-community/whisper-base",{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"},progress_callback:prog});dev="webgpu"}catch(err){asr=null}}
       if(!asr){asr=await pipeline("automatic-speech-recognition","onnx-community/whisper-tiny",{device:"wasm",dtype:"q8",progress_callback:prog});dev="wasm"}
       self.postMessage({type:"ready",device:dev});return}
     if(m.type==="run"){const t0=performance.now();
-      const o=m.lang?{language:m.lang,task:"transcribe"}:{task:"transcribe"};
+      const o=dev==="moonshine"?{}:(m.lang?{language:m.lang,task:"transcribe"}:{task:"transcribe"});
       const out=await asr(m.audio,o);
       self.postMessage({type:"text",id:m.id,text:(out&&out.text||"").trim(),ms:performance.now()-t0})}
   }catch(err){self.postMessage({type:"error",id:m.id,msg:String(err&&err.message||err)})}};`;
@@ -2059,7 +2063,8 @@ function auWorker(){
       else if(m.type==="text"||m.type==="error"){const cb=AU.cbs[m.id];delete AU.cbs[m.id];if(cb)cb(m);if(m.type==="error"&&!cb){AU.ready=null;no(new Error(m.msg))}}};
     w.onerror=e=>{AU.ready=null;no(e)};
     (async()=>{let gpu=false;try{gpu=!!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch(e){}
-      w.postMessage({type:"load",model:AU.model,webgpu:gpu})})()});
+      const sl=$("src").value;AU.english=!sl||sl==="auto"||sl==="en";
+      w.postMessage({type:"load",model:AU.model,webgpu:gpu,english:AU.english})})()});
   return AU.ready}
 function auRun(audio){return new Promise(async (ok,no)=>{try{const w=await auWorker();const id=++AU.id;AU.cbs[id]=m=>m.type==="text"?ok(m):no(new Error(m.msg));
   const src=$("src").value;w.postMessage({type:"run",id,audio,lang:src&&src!=="auto"?src.split("-")[0]:null},[audio.buffer])}catch(e){no(e)}})}
@@ -2071,7 +2076,7 @@ function auStart(stream){
   const node=AU.ctx.createScriptProcessor(4096,1,1);node.onaudioprocess=e=>auFeed(e.inputBuffer.getChannelData(0));
   const mute=AU.ctx.createGain();mute.gain.value=0;src.connect(node);node.connect(mute);mute.connect(AU.ctx.destination);
   AU.node=node;AU.src=src;AU.cur=[];AU.curLen=0;AU.speech=false;AU.lines=[];
-  auWorker().then(()=>auChip(AU.device==="webgpu"?"يستمع للكلام (كرت الشاشة)":"يستمع للكلام")).catch(e=>toast("تعذّر تشغيل نموذج الصوت: "+(e&&e.message||e),true))}
+  auWorker().then(()=>auChip("يستمع للكلام")).catch(e=>toast("تعذّر تشغيل نموذج الصوت: "+(e&&e.message||e),true))}
 function auStop(){try{AU.node&&AU.node.disconnect();AU.src&&AU.src.disconnect();AU.ctx&&AU.ctx.close()}catch(e){}AU.node=AU.src=AU.ctx=null;AU.cur=[];AU.curLen=0;AU.queue=[];AU.lines=[]}
 /* a sentence ends at a pause of 0.6 s; long speech or music is cut every 6 s */
 function auFeed(x){
@@ -2079,9 +2084,9 @@ function auFeed(x){
     const thr=Math.max(.008,AU.noise*2.5),fr=x.slice(i,i+F);
     if(rms>thr){AU.speech=true;AU.silence=0;AU.speechMs+=30;AU.cur.push(fr);AU.curLen+=F}
     else{AU.noise=AU.noise*.97+rms*.03;
-      if(AU.speech){AU.cur.push(fr);AU.curLen+=F;AU.silence+=30;if(AU.silence>=600)auFlush()}
+      if(AU.speech){AU.cur.push(fr);AU.curLen+=F;AU.silence+=30;if(AU.silence>=450)auFlush()}
       else{AU.cur=[fr];AU.curLen=F}}
-    if(AU.curLen>=16000*6)auFlush()}}
+    if(AU.curLen>=16000*5)auFlush()}}
 function auFlush(){
   const n=AU.curLen,ms=AU.speechMs;const a=new Float32Array(n);let o=0;for(const c of AU.cur){a.set(c,o);o+=c.length}
   AU.cur=[];AU.curLen=0;AU.speech=false;AU.silence=0;AU.speechMs=0;
@@ -2098,8 +2103,8 @@ async function auShow(text,asrMs){
   if(!trOk(text,out))return;
   // the same words already shown from the screen: once is enough
   if(LV.lines.some(l=>similar(l,out)))return;
-  AU.lines=[...AU.lines.filter(l=>l.until>Date.now()),{tr:out,src:text,until:Date.now()+Math.max(2500,Math.min(7000,1200+out.length*60))}].slice(-2);
-  pipUpdate();setTimeout(pipUpdate,7100);
+  AU.lines=[...AU.lines.filter(l=>l.until>Date.now()),{tr:out,src:text,until:Date.now()+Math.max(6000,Math.min(12000,3000+out.length*80))}].slice(-2);
+  pipUpdate();setTimeout(pipUpdate,12100);
   const ul=$("lvLast"),li=document.createElement("li");const k=document.createElement("span");k.className="k";k.textContent="🔊 كلام";li.appendChild(k);
   const b=document.createElement("b");b.textContent=out;b.dir=dirOf(out);li.appendChild(b);const sm=document.createElement("small");sm.textContent=text;li.appendChild(sm);
   ul.prepend(li);while(ul.children.length>3)ul.lastChild.remove();
