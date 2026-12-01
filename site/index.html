@@ -372,7 +372,22 @@ body.hide-orig .bk .og{display:none}
 /* ============ live mode ============ */
 .lvstage{position:relative;border-radius:18px;overflow:hidden;border:1px solid var(--line2);background:#05060f;aspect-ratio:16/9;touch-action:none;user-select:none}
 .lvstage video{width:100%;height:100%;object-fit:contain;display:block}
-.lvstage.on{cursor:crosshair}
+.lvstage.pick{cursor:crosshair}
+.lvstage.pick::after{content:"اسحب مستطيلاً حول مكان النص";position:absolute;top:10px;inset-inline:0;margin:auto;width:max-content;padding:6px 12px;border-radius:999px;background:rgba(0,0,0,.7);color:#fff;font-size:13px;pointer-events:none}
+.lvnote{position:absolute;top:8px;inset-inline-start:8px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#dfe3f5;font-size:11.5px;pointer-events:none}
+.lvsub{position:absolute;inset-inline:0;bottom:0;padding:10px 4% 14px;display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none;
+  background:linear-gradient(transparent,rgba(0,0,0,.62) 28%,rgba(0,0,0,.78));text-align:center}
+.lvsub[hidden]{display:none}
+.lvsub p{margin:0;color:#fff;font-family:"IBM Plex Sans Arabic",var(--display),sans-serif;font-weight:700;font-size:clamp(16px,2.3vw,30px);line-height:1.55;
+  text-shadow:0 0 3px #000,0 2px 6px #000,1px 1px 0 #000,-1px -1px 0 #000;max-width:100%}
+.lvsub p.said::before{content:"";display:inline-block;width:.42em;height:.42em;border-radius:50%;background:var(--acc);margin-inline-end:.4em;vertical-align:middle}
+.lvsub small{color:#cfd6ee;font-size:clamp(11px,1.2vw,15px);direction:ltr;opacity:.85;text-shadow:0 1px 3px #000}
+.lvstage:fullscreen{border-radius:0;border:0;aspect-ratio:auto;width:100vw;height:100vh;background:#000}
+.lvstage:fullscreen .lvsub p{font-size:clamp(24px,3vw,46px)}
+.lvbar .tb[aria-pressed=true]{border-color:var(--acc);color:var(--acc2);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.lvbar .lvlang{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.lvbar .lvlang select{background:transparent;color:inherit;border:1px solid var(--line2);border-radius:10px;padding:6px 8px;font:inherit;color:var(--mist)}
+.lvbar .lvlang select option{background:#0b0e1c;color:#fff}
 .lvsel{position:absolute;border:2px dashed var(--acc);background:color-mix(in srgb,var(--acc) 8%,transparent);box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none;border-radius:6px}
 .lvempty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:18px;
   background:radial-gradient(70% 70% at 50% 40%,color-mix(in srgb,var(--acc) 10%,transparent),transparent)}
@@ -852,6 +867,8 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
       <div class="lvstage" id="lvStage">
         <video id="lvVideo" muted playsinline></video>
         <div class="lvsel" id="lvSel" hidden></div>
+        <span class="lvnote" id="lvNote" hidden>معاينة لما تشاركه — تحكّم بالفيديو أو اللعبة من نافذتها الأصلية</span>
+        <div class="lvsub" id="lvSub" hidden></div>
         <div class="lvempty" id="lvEmpty">
           <span class="i3d big" data-i="monitor" data-h="emerald"></span>
           <h3>ترجمة مباشرة من أي شاشة</h3>
@@ -865,18 +882,22 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
       </div>
       <div class="lvbar" id="lvBar" hidden>
         <span class="chip" id="lvChip">جاهز</span>
+        <label class="lvlang">من<select id="lvSrc" aria-label="لغة الكلام"><option value="auto">اكتشاف تلقائي</option></select></label>
+        <label class="lvlang">إلى<select id="lvTgt" aria-label="لغة الترجمة"></select></label>
         <span class="sp"></span>
-        <button class="tb" id="lvRegion"><svg class="ic sm"><use href="#i-scan"/></svg>حدّد منطقة النص</button>
-        <button class="tb" id="lvFull"><svg class="ic sm"><use href="#i-max"/></svg>الشاشة كاملة</button>
-        <button class="tb" id="lvPip"><svg class="ic sm"><use href="#i-cc"/></svg>نافذة عائمة فوق اللعبة</button>
-        <button class="tb" id="lvOcr" aria-pressed="true"><svg class="ic sm"><use href="#i-scan"/></svg>قراءة نص الشاشة</button>
+        <button class="tb" id="lvFs"><svg class="ic sm"><use href="#i-max"/></svg>ملء الشاشة مع الترجمة</button>
+        <button class="tb" id="lvPip"><svg class="ic sm"><use href="#i-cc"/></svg>شريط عائم فوق كل البرامج</button>
         <button class="tb" id="lvAudio" aria-pressed="true"><svg class="ic sm"><use href="#i-vol"/></svg>ترجمة الكلام المسموع</button>
-        <button class="tb" id="lvVoice" aria-pressed="false"><svg class="ic sm"><use href="#i-vol"/></svg>اقرأ الترجمة بصوت عربي</button>
+        <button class="tb" id="lvOcr" aria-pressed="true"><svg class="ic sm"><use href="#i-scan"/></svg>ترجمة النص المكتوب</button>
+        <button class="tb" id="lvRegion" aria-pressed="false"><svg class="ic sm"><use href="#i-scan"/></svg>حدّد مكان النص</button>
+        <button class="tb" id="lvFull" hidden><svg class="ic sm"><use href="#i-max"/></svg>إلغاء التحديد</button>
+        <button class="tb" id="lvVoice" aria-pressed="false"><svg class="ic sm"><use href="#i-vol"/></svg>اقرأ الترجمة بصوت</button>
+        <label class="lvlang" id="lvVoiceBox" hidden>الصوت<select id="lvVoiceSel" aria-label="صوت القراءة"></select></label>
         <button class="tb danger" id="lvStop"><svg class="ic sm"><use href="#i-sq"/></svg>إيقاف</button>
       </div>
       <p class="lvhint" id="lvAudioHint">لترجمة الكلام المسموع: عند المشاركة اختر <b>علامة التبويب</b> (مثل يوتيوب) وفعّل <b>«مشاركة صوت علامة التبويب»</b>. أول مرة يُنزَّل نموذج الصوت (حوالي 40 م.ب) ثم يعمل داخل متصفحك بدون إرسال الصوت لأي خادم.</p>
       <p class="lvhint lvsteps" id="lvSteps">«ابدأ الترجمة فوق اللعبة» يفتح نافذة صغيرة تبقى فوق كل البرامج. اضغط فيها «اختر نافذة اللعبة»، واختر اللعبة، ثم ضع النافذة الصغيرة فوق اللعبة. يعمل على Chrome وEdge في الكمبيوتر، والأفضل أن تكون اللعبة في وضع «نافذة» أو «بلا حواف».</p>
-      <p class="lvhint" id="lvHint" hidden>اسحب على الصورة لتحديد مكان الكلام فقط (صندوق الحوار مثلاً): القراءة تصبح أسرع وأدق. «النافذة العائمة» تبقى فوق اللعبة على Chrome وEdge في الكمبيوتر. للترجمة فوق اللعبة مباشرة بدون أي خطوة، استخدم برنامج الكمبيوتر.</p>
+      <p class="lvhint" id="lvHint" hidden>الترجمة العربية تظهر أسفل المعاينة تلقائياً. لمشاهدتها كبيرة اضغط «ملء الشاشة مع الترجمة»، أو «شريط عائم» ليبقى الشريط فوق يوتيوب أو اللعبة (اسحبه من حافته العليا إلى أسفل الشاشة). التحكم بالفيديو (تشغيل، إيقاف، تقديم) يكون من تبويبه الأصلي.</p>
       <div class="lvphone" id="lvPhone" hidden>
         <h3><span class="i3d" data-i="pad" data-h="gold"></span><span id="lvPhoneT">ألعاب على الآيفون نفسه: ترجمة بنقرتين على ظهر الجوال</span></h3>
         <p id="lvPhoneP">آبل لا تسمح لأي موقع بقراءة شاشة التطبيقات الأخرى، ولا يوجد متصفح على الآيفون يستطيع ذلك. لكن الآيفون فيه أدوات مدمجة تؤدي المهمة بدون تثبيت أي شيء: اختصار يصوّر الشاشة، ويقرأ النص، ويترجمه، ويعرض الترجمة إشعاراً فوق اللعبة. جهّزه مرة واحدة (دقيقتان):</p>
@@ -1400,7 +1421,9 @@ $("resetAll").onclick=()=>modal("الإعدادات الافتراضية","ست�
 
 /* ============ input mode ============ */
 function setMode(m){S.mode=m;saveS();document.querySelectorAll(".mode").forEach(b=>{const on=b.dataset.m===m;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
-  $("m-shot").hidden=m!=="shot";$("m-text").hidden=m!=="text";$("m-live").hidden=m!=="live"}
+  $("m-shot").hidden=m!=="shot";$("m-text").hidden=m!=="text";$("m-live").hidden=m!=="live";
+  // live mode has its own subtitle bar on the preview: the film-style player below is for pasted text and screenshots
+  const stg=document.querySelector("#v-tr .stage");if(stg)stg.hidden=m==="live"}
 document.querySelectorAll(".mode").forEach(b=>b.onclick=()=>setMode(b.dataset.m));
 
 /* ============ languages + detection ============ */
@@ -1621,6 +1644,8 @@ function trOk(src,out){if(!out||!out.trim())return false;
   for(const k of (src.match(/\{[^{}\s]{0,24}\}|%\d*\$?[sdif]|\[[A-Za-z0-9 +]{1,8}\]/g)||[]))if(!out.includes(k))return false;
   const words=src.trim().split(/\s+/).length;
   if(words>2&&out.trim().toLowerCase()===src.trim().toLowerCase())return false;
+  if(["ar","fa","ur"].includes(tgt.value)&&words>2){const L=out.match(/\p{L}/gu)||[];const ar=L.filter(c=>/[\u0600-\u06FF]/.test(c)).length;
+    if(L.length&&ar/L.length<.6)return false}      // half of it stayed English: not a translation
   if(/(\b\S{2,}\b)(?:[\s،,]+\1\b){3,}/u.test(out))return false;
   return out.length<=src.length*4+30}
 /* 1.5.1: a line read from the screen must look like words, not interface noise ("02 «+ ¢ Q = -~ Premium” = |") */
@@ -1896,7 +1921,8 @@ async function liveStart(kind){
    if(!LV.ocr)toast("علامة تبويب مع صوت: يُترجم الكلام المسموع فقط. لقراءة نص على الشاشة حدّد منطقته أو فعّل «قراءة نص الشاشة».")}
   LV.stream.getVideoTracks().forEach(tr=>tr.addEventListener("ended",()=>liveStop()));
   auStart(LV.stream);
-  $("lvEmpty").hidden=true;$("lvBar").hidden=false;$("lvHint").hidden=false;$("lvStage").classList.add("on");
+  $("lvEmpty").hidden=true;$("lvBar").hidden=false;$("lvHint").hidden=false;$("lvStage").classList.add("on");$("lvNote").hidden=false;$("lvSteps").hidden=true;$("lvAudioHint").hidden=true;
+  if(!tgt.value)tgt.value="ar";
   LV.prev=null;LV.ref=null;LV.changed=true;LV.still=0;LV.seen="";drawSel();
   clearInterval(LV.timer);if(LV.worker)LV.worker.terminate();LV.worker=null;
   try{LV.worker=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${kind==="cam"?500:250})`],{type:"text/javascript"})));LV.worker.onmessage=liveTick}
@@ -1908,6 +1934,7 @@ function liveStop(silent){
   clearInterval(LV.timer);LV.timer=0;if(LV.worker){LV.worker.terminate();LV.worker=null}if(LV.ctl)LV.ctl.abort();
   auStop();if(LV.stream)LV.stream.getTracks().forEach(t=>t.stop());LV.stream=null;$("lvVideo").srcObject=null;
   $("lvEmpty").hidden=false;$("lvBar").hidden=true;$("lvHint").hidden=true;$("lvSel").hidden=true;$("lvStage").classList.remove("on");
+  $("lvNote").hidden=true;$("lvSub").hidden=true;$("lvAudioHint").hidden=false;$("lvSteps").hidden=$("lvGo").hidden;pickMode(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   LV.lines=[];pipSync();pipUpdate();if(!silent)setStatus("أُوقفت القراءة المباشرة.")}
 function videoBox(){const v=$("lvVideo"),r=v.getBoundingClientRect(),W=v.videoWidth||16,H=v.videoHeight||9;
   const k=Math.min(r.width/W,r.height/H),w=W*k,h=H*k;return {x:r.left+(r.width-w)/2,y:r.top+(r.height-h)/2,w,h}}
@@ -1917,17 +1944,31 @@ function drawSel(){const el=$("lvSel");if(!LV.region||!LV.stream){el.hidden=true
 addEventListener("resize",drawSel);$("lvVideo").addEventListener("loadedmetadata",drawSel);
 (()=>{const st=$("lvStage");let p0=null;
   const pos=e=>{const b=videoBox();return [Math.min(1,Math.max(0,(e.clientX-b.x)/b.w)),Math.min(1,Math.max(0,(e.clientY-b.y)/b.h))]};
-  st.addEventListener("pointerdown",e=>{if(!LV.stream||e.target.closest("button"))return;p0=pos(e);st.setPointerCapture(e.pointerId)});
+  st.addEventListener("contextmenu",e=>e.preventDefault());
+  st.addEventListener("pointerdown",e=>{if(!LV.stream||!LV.picking||e.target.closest("button"))return;p0=pos(e);st.setPointerCapture(e.pointerId)});
   st.addEventListener("pointermove",e=>{if(!p0)return;const p=pos(e);LV.region=[Math.min(p0[0],p[0]),Math.min(p0[1],p[1]),Math.abs(p[0]-p0[0]),Math.abs(p[1]-p0[1])];drawSel()});
   st.addEventListener("pointerup",()=>{if(!p0)return;p0=null;
     if(!LV.region||LV.region[2]<.04||LV.region[3]<.03){LV.region=null;toast("اسحب مستطيلاً حول مكان الكلام")}
-    else{LV.ocr=true;ocrButton();toast("حُددت المنطقة: ستُقرأ هذه المنطقة فقط")}
+    else{LV.ocr=true;ocrButton();toast("حُددت المنطقة: يُقرأ النص المكتوب فيها فقط")}
+    pickMode(false);
     store.set("ag_lvreg",LV.region);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen=""})})();
 $("lvScreen").onclick=()=>liveStart("screen");
 $("lvCam").onclick=()=>liveStart("cam");
 $("lvStop").onclick=()=>liveStop();
-$("lvRegion").onclick=()=>toast("اسحب على الصورة حول صندوق الكلام في اللعبة");
-$("lvFull").onclick=()=>{LV.region=null;store.set("ag_lvreg",null);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen="";toast("ستُقرأ الشاشة كاملة")};
+function pickMode(on){LV.picking=on;$("lvStage").classList.toggle("pick",on);$("lvRegion").setAttribute("aria-pressed",on);
+  $("lvFull").hidden=!LV.region}
+$("lvRegion").onclick=()=>{if(!LV.stream)return;pickMode(!LV.picking);if(LV.picking)toast("اسحب على الصورة حول مكان النص (صندوق الحوار أو الترجمة المكتوبة)")};
+$("lvFull").onclick=()=>{LV.region=null;store.set("ag_lvreg",null);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen="";pickMode(false);toast("أُلغي التحديد: يُقرأ النص من الصورة كلها")};
+/* fullscreen preview with the Arabic subtitles along the bottom */
+$("lvFs").onclick=async()=>{const st=$("lvStage");try{if(document.fullscreenElement)await document.exitFullscreen();else await st.requestFullscreen()}catch(e){toast("المتصفح رفض ملء الشاشة",true)}};
+/* languages of live mode, kept in step with the main language pickers */
+(()=>{const ls=$("lvSrc"),lt=$("lvTgt");
+  for(const o of src.options)if(o.value!=="auto")ls.add(new Option(o.text,o.value));
+  for(const o of tgt.options)lt.add(new Option(o.text,o.value));
+  const sync=()=>{ls.value=[...ls.options].some(o=>o.value===src.value)?src.value:"auto";lt.value=tgt.value};
+  ls.onchange=()=>{src.value=ls.value;src.dispatchEvent(new Event("change"));LV.seen=""};
+  lt.onchange=()=>{tgt.value=lt.value;tgt.dispatchEvent(new Event("change"));LV.seen=""};
+  src.addEventListener("change",sync);tgt.addEventListener("change",sync);sync()})();
 function liveFrame(){let v=$("lvVideo");if(document.hidden&&LV.pip&&!LV.pip.closed){const pv=LV.pip.document.getElementById("v");if(pv&&pv.videoWidth)v=pv}
   const W=v.videoWidth,H=v.videoHeight;if(!W||!H)return null;
   const [x,y,w,h]=LV.region||[0,0,1,1],sw=Math.max(8,Math.round(w*W)),sh=Math.max(8,Math.round(h*H));
@@ -1977,7 +2018,7 @@ async function liveRead(c){
       if(k){const s=document.createElement("span");s.className="k";s.textContent=k;li.appendChild(s)}
       const bt=document.createElement("b");bt.textContent=b.translation||"";bt.dir=dirOf(bt.textContent);li.appendChild(bt);
       const sm=document.createElement("small");sm.textContent=b.original;li.appendChild(sm)}
-    ul.prepend(li);while(ul.children.length>4)ul.lastChild.remove();
+    ul.prepend(li);while(ul.children.length>3)ul.lastChild.remove();
     lvChip(`تُرجم في ${fmt(((performance.now()-t0)/1000).toFixed(1))} ث`,"live");
     addHistory({time:stamp(),source:"قراءة مباشرة: "+blocks.map(b=>b.original).join(" | ").slice(0,600),translation:text,from:data.lang||"auto",to:t,style:S.tStyle,kind:"shot"});
   }catch(e){const code=(e&&e.code)||"upstream_error";
@@ -2023,7 +2064,7 @@ function auWorker(){
 function auRun(audio){return new Promise(async (ok,no)=>{try{const w=await auWorker();const id=++AU.id;AU.cbs[id]=m=>m.type==="text"?ok(m):no(new Error(m.msg));
   const src=$("src").value;w.postMessage({type:"run",id,audio,lang:src&&src!=="auto"?src.split("-")[0]:null},[audio.buffer])}catch(e){no(e)}})}
 function auStart(stream){
-  if(!AU.on)return;const tr=stream.getAudioTracks()[0];
+  if(!AU.on||LV.kind==="cam")return;const tr=stream.getAudioTracks()[0];
   if(!tr){toast("لا يوجد صوت في المشاركة: اختر علامة التبويب وفعّل «مشاركة صوت علامة التبويب» لترجمة الكلام",true);return}
   try{AU.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000})}catch(e){toast("المتصفح لا يدعم التقاط الصوت هنا",true);return}
   const src=AU.ctx.createMediaStreamSource(new MediaStream([tr]));
@@ -2061,7 +2102,7 @@ async function auShow(text,asrMs){
   pipUpdate();setTimeout(pipUpdate,7100);
   const ul=$("lvLast"),li=document.createElement("li");const k=document.createElement("span");k.className="k";k.textContent="🔊 كلام";li.appendChild(k);
   const b=document.createElement("b");b.textContent=out;b.dir=dirOf(out);li.appendChild(b);const sm=document.createElement("small");sm.textContent=text;li.appendChild(sm);
-  ul.prepend(li);while(ul.children.length>4)ul.lastChild.remove();
+  ul.prepend(li);while(ul.children.length>3)ul.lastChild.remove();
   lvChip(`كلام: ${fmt((asrMs/1000).toFixed(1))} ث + ترجمة ${fmt(((performance.now()-t0)/1000).toFixed(1))} ث`,"live");
   if(AU.voice){deviceSpeak(out,t).catch(()=>{})}
   addHistory({time:stamp(),source:"كلام مسموع: "+text.slice(0,600),translation:out,from:"auto",to:t,style:S.tStyle,kind:"shot"})}
@@ -2069,12 +2110,21 @@ function ocrButton(){const b=$("lvOcr");if(!b)return;b.setAttribute("aria-presse
 $("lvOcr").onclick=()=>{LV.ocr=!LV.ocr;ocrButton();LV.ref=null;LV.seen="";if(!LV.ocr){LV.lines=[];pipUpdate()}
   toast(LV.ocr?"قراءة نص الشاشة تعمل":"أُوقفت قراءة نص الشاشة؛ يُترجم الكلام المسموع فقط")};
 function auButtons(){$("lvAudio").setAttribute("aria-pressed",AU.on);$("lvAudio").classList.toggle("on",AU.on);
-  $("lvVoice").setAttribute("aria-pressed",AU.voice);$("lvVoice").classList.toggle("on",AU.voice)}
+  $("lvVoice").setAttribute("aria-pressed",AU.voice);$("lvVoice").classList.toggle("on",AU.voice);voiceList()}
+/* reading voice: the most natural voice on this device first; the user can pick another */
+function voiceList(){const box=$("lvVoiceBox"),sel=$("lvVoiceSel");const vs=voicesFor(tgt.value);
+  box.hidden=!AU.voice||!vs.length;sel.textContent="";const cur=pickVoice(tgt.value);
+  for(const v of vs)sel.add(new Option(v.name.replace(/^Microsoft\s+/,"").replace(/\s*-\s*.*$/,"")+(voiceRank(v)>=4?" ★":""),v.name,false,cur&&v.name===cur.name))}
+$("lvVoiceSel").onchange=()=>{store.set("ag_voice_"+tgt.value,$("lvVoiceSel").value);deviceSpeak(tgt.value==="ar"?"هذا هو الصوت الذي ستُقرأ به الترجمة.":"This is the reading voice.",tgt.value).catch(()=>{})};
+if(window.speechSynthesis&&speechSynthesis.addEventListener)speechSynthesis.addEventListener("voiceschanged",voiceList);
 $("lvAudio").onclick=()=>{AU.on=!AU.on;store.set("ag_lvaudio",AU.on);auButtons();
   if(!AU.on)auStop();else if(LV.stream){if(LV.stream.getAudioTracks().length)auStart(LV.stream);else toast("أعد المشاركة وفعّل «مشاركة صوت علامة التبويب»")}
   toast(AU.on?"ترجمة الكلام المسموع تعمل":"أُوقفت ترجمة الكلام المسموع")};
-$("lvVoice").onclick=()=>{AU.voice=!AU.voice;store.set("ag_lvvoice",AU.voice);auButtons();if(!AU.voice)stopSpeech();
-  toast(AU.voice?"ستُقرأ ترجمة الكلام بصوت الجهاز":"أُوقفت القراءة بالصوت")};
+$("lvVoice").onclick=()=>{AU.voice=!AU.voice;store.set("ag_lvvoice",AU.voice);auButtons();if(!AU.voice){stopSpeech();return toast("أُوقفت القراءة بالصوت")}
+  const vs=voicesFor(tgt.value);
+  if(!vs.length)return toast("لا يوجد صوت عربي في جهازك. ثبّته من إعدادات ويندوز ← الوقت واللغة ← الكلام، أو افتح الموقع في Microsoft Edge.",true);
+  if(voiceRank(vs[0])<4)toast("الصوت المتاح في هذا المتصفح آلي. لصوت عربي طبيعي عالي الجودة (مجاناً) افتح الموقع في متصفح Microsoft Edge.");
+  else toast("ستُقرأ الترجمة بصوت "+vs[0].name.replace(/^Microsoft\s+/,"").replace(/\s*-\s*.*$/,""))};
 auButtons();
 
 /* floating window above the game: Document Picture-in-Picture (Chrome/Edge), or a video picture-in-picture fallback */
@@ -2092,8 +2142,8 @@ function pipSync(){const w=LV.pip;if(!w||w.closed)return;const d=w.document;
 async function pipDoc(){
   if(LV.pip&&!LV.pip.closed){LV.pip.focus&&LV.pip.focus();return true}
   if(!window.documentPictureInPicture)return false;
-  try{const w=await documentPictureInPicture.requestWindow({width:screen.availWidth,height:170});
-    try{w.moveTo&&w.moveTo(0,screen.availHeight-170)}catch(e){}
+  try{const w=await documentPictureInPicture.requestWindow({width:screen.availWidth,height:190});
+    try{w.moveTo&&w.moveTo(0,screen.availHeight-190)}catch(e){}
     LV.pip=w;const d=w.document;d.documentElement.dir="rtl";d.documentElement.lang="ar";
     document.querySelectorAll('link[rel=stylesheet]').forEach(l=>{const n=d.createElement("link");n.rel="stylesheet";n.href=l.href;d.head.appendChild(n)});
     const st=d.createElement("style");st.textContent=PIP_CSS;d.head.appendChild(st);
@@ -2119,6 +2169,9 @@ function pipUpdate(){
   const said=AU.lines.filter(l=>l.until>Date.now()).map(l=>l.tr);
   const lines=LV.lines.length||said.length?[...LV.lines.slice(-2),...said]:[LV.stream?"بانتظار نص أو كلام…":"اضغط «اختر نافذة اللعبة» لتبدأ"];
   const quest=lines.filter(l=>/^المهمة\s*[:：]/.test(l)),main=lines.filter(l=>!/^المهمة\s*[:：]/.test(l)).slice(-3);
+  {const sb=$("lvSub");if(sb){const shown=[...LV.lines.slice(-2).map(t=>({t,said:false})),...AU.lines.filter(l=>l.until>Date.now()).map(l=>({t:l.tr,said:true}))];
+    sb.hidden=!LV.stream||!shown.length;sb.textContent="";
+    for(const x of shown.slice(-3)){const p=document.createElement("p");p.textContent=x.t;p.dir=dirOf(x.t);if(x.said)p.className="said";sb.appendChild(p)}}}
   const col=S.subColor,bg=`rgba(${rgb(S.subBgC)},${Math.max(.8,S.subBgA/100)})`,font=`"${S.subFont}",sans-serif`;
   if(LV.pip&&!LV.pip.closed){const d=LV.pip.document,p=d.getElementById("p");if(!p)return;d.body.style.background=bg;
     p.style.fontFamily=font;p.style.color=col;p.style.fontSize=Math.max(18,Math.min(40,S.subSize))+"px";p.dir=dirOf(main.join(" "));p.textContent=main.join("\n");
@@ -2223,7 +2276,11 @@ function getTts(){return Promise.resolve(null)}  // public site: the device voic
 function setSpeaking(on){speaking=on;const b=$("pSpeak");b.classList.toggle("on",on);b.innerHTML=ico(on?"sq":"vol");b.setAttribute("aria-label",on?"إيقاف القراءة":"استمع للترجمة");
   $("testVoice").lastChild.textContent=on?"إيقاف":"اختبر الصوت"}
 function stopSpeech(){getTts().then(t=>{try{t&&t.stop()}catch(e){}});if(synth)synth.cancel();setSpeaking(false)}
-function pickVoice(code){if(!synth)return null;const vs=synth.getVoices();const full=SPEECH_LANG[code]||code;const base=full.split("-")[0];
+function voiceRank(v){return (/natural|neural/i.test(v.name)?4:0)+(/online/i.test(v.name)?2:0)+(/google/i.test(v.name)?2:0)+(v.localService?0:1)}
+function voicesFor(code){const sy=window.speechSynthesis;if(!sy)return [];const full=SPEECH_LANG[code]||code,base=full.split("-")[0];
+  return sy.getVoices().filter(v=>v.lang&&v.lang.toLowerCase().startsWith(base)).sort((a,b)=>voiceRank(b)-voiceRank(a)||(b.lang===full)-(a.lang===full))}
+function pickVoice(code){if(!window.speechSynthesis)return null;const chosen=store.get("ag_voice_"+code,"");const vs=voicesFor(code);
+  const c=vs.find(v=>v.name===chosen);if(c)return c;if(vs.length)return vs[0];const full=SPEECH_LANG[code]||code;const base=full.split("-")[0];
   return vs.find(v=>v.lang===full)||vs.find(v=>v.lang&&v.lang.toLowerCase().startsWith(base))||null}
 function deviceSpeak(text,code){return new Promise((res,rej)=>{
   if(!synth)return rej({code:"no_device_voice"});synth.cancel();
