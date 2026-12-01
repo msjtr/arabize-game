@@ -869,6 +869,7 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
         <button class="tb" id="lvRegion"><svg class="ic sm"><use href="#i-scan"/></svg>حدّد منطقة النص</button>
         <button class="tb" id="lvFull"><svg class="ic sm"><use href="#i-max"/></svg>الشاشة كاملة</button>
         <button class="tb" id="lvPip"><svg class="ic sm"><use href="#i-cc"/></svg>نافذة عائمة فوق اللعبة</button>
+        <button class="tb" id="lvOcr" aria-pressed="true"><svg class="ic sm"><use href="#i-scan"/></svg>قراءة نص الشاشة</button>
         <button class="tb" id="lvAudio" aria-pressed="true"><svg class="ic sm"><use href="#i-vol"/></svg>ترجمة الكلام المسموع</button>
         <button class="tb" id="lvVoice" aria-pressed="false"><svg class="ic sm"><use href="#i-vol"/></svg>اقرأ الترجمة بصوت عربي</button>
         <button class="tb danger" id="lvStop"><svg class="ic sm"><use href="#i-sq"/></svg>إيقاف</button>
@@ -1575,7 +1576,7 @@ const FREE={
     const W=canvas.width,H=canvas.height,blocks=[];
     // own geometric grouping (same rules as the desktop app): Tesseract's paragraphs merge distant texts
     const lines0=[];for(const bl of data.blocks||[])for(const pa of bl.paragraphs||[])for(const l of pa.lines||[]){
-      const text=l.text.replace(/\s+/g," ").trim();if(l.confidence>=35&&(text.match(/\p{L}/gu)||[]).length>=2)lines0.push({text,b:l.bbox,h:l.bbox.y1-l.bbox.y0})}
+      const text=l.text.replace(/\s+/g," ").trim();if(l.confidence>=35&&ocrLineOk(text))lines0.push({text,b:l.bbox,h:l.bbox.y1-l.bbox.y0})}
     lines0.sort((a,b)=>(Math.round(a.b.y0/4)-Math.round(b.b.y0/4))||(a.b.x0-b.b.x0));
     const groups=[];
     for(const ln of lines0){let target=null;
@@ -1622,6 +1623,11 @@ function trOk(src,out){if(!out||!out.trim())return false;
   if(words>2&&out.trim().toLowerCase()===src.trim().toLowerCase())return false;
   if(/(\b\S{2,}\b)(?:[\s،,]+\1\b){3,}/u.test(out))return false;
   return out.length<=src.length*4+30}
+/* 1.5.1: a line read from the screen must look like words, not interface noise ("02 «+ ¢ Q = -~ Premium” = |") */
+function ocrLineOk(t){const letters=(t.match(/\p{L}/gu)||[]).length;if(letters<2)return false;
+  const noise=(t.match(/[|\\~¢®™©«»_=<>{}^`•]/g)||[]).length;if(noise>=2||letters/t.replace(/\s/g,"").length<.7)return false;
+  const words=t.split(/\s+/).filter(w=>/\p{L}/u.test(w));const shortW=words.filter(w=>w.replace(/[^\p{L}]/gu,"").length<=1).length;
+  return !(words.length>=3&&shortW/words.length>.4)}
 const TESS={auto:"eng",en:"eng",fr:"fra",es:"spa",de:"deu",it:"ita",pt:"por",tr:"tur",ru:"rus",uk:"ukr",pl:"pol",nl:"nld",id:"ind",vi:"vie",ja:"jpn",ko:"kor","zh-CN":"chi_sim","zh-TW":"chi_tra",ar:"ara",fa:"fas",ur:"urd",hi:"hin",th:"tha"};
 getSample();
 const glossFor=text=>{const low=text.toLowerCase();return gloss.filter(g=>low.includes(g.from.toLowerCase())).slice(0,80)};
@@ -1861,7 +1867,7 @@ $("clear").onclick=()=>{$("input").value="";$("output").value="";onInput();outCo
 async function readFrame(sample,blob,t,signal,skipIf){
   const raw=await sample.readImage(blob,t,{signal,skipIf});if(raw&&raw.same)return raw;
   return {lang:normLang(raw&&raw.lang),scene:"",blocks:cleanBlocks(raw)}}
-const LV={stream:null,timer:0,prev:null,changed:false,still:0,busy:false,seen:"",lines:[],region:store.get("ag_lvreg",null),kind:"",pip:null,pipCanvas:null,ctl:null,sel:false};
+const LV={ocr:true,stream:null,timer:0,prev:null,changed:false,still:0,busy:false,seen:"",lines:[],region:store.get("ag_lvreg",null),kind:"",pip:null,pipCanvas:null,ctl:null,sel:false};
 const normKey=t=>(t||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
 function similar(a,b){a=normKey(a);b=normKey(b);if(!a||!b)return a===b;if(a===b)return true;
   const bg=s=>{const m=new Map();for(let i=0;i<s.length-1;i++){const k=s.slice(i,i+2);m.set(k,(m.get(k)||0)+1)}return m};
@@ -1884,6 +1890,10 @@ async function liveStart(kind){
     const why=e&&e.name?` (${e.name})`:"";
     return modal("تعذّر بدء القراءة المباشرة",kind==="screen"?`المتصفح رفض مشاركة الشاشة${why}. افتح الموقع العام msjtr.github.io/arabize-game على Chrome أو Edge في الكمبيوتر. في ماك: اسمح للمتصفح بتسجيل الشاشة من إعدادات النظام ← الخصوصية والأمان. أو استخدم برنامج الكمبيوتر.`:`تعذّر فتح الكاميرا${why}. اسمح للموقع باستخدامها من إعدادات المتصفح ثم أعد المحاولة.`)}
   LV.kind=kind;const v=$("lvVideo");v.srcObject=LV.stream;try{await v.play()}catch(e){}
+  // a shared browser tab (a video site) is mostly menus and titles: read only what is said, unless a region is chosen
+  {const tr=LV.stream.getVideoTracks()[0],surf=tr&&tr.getSettings?tr.getSettings().displaySurface:"";
+   LV.ocr=!(surf==="browser"&&LV.stream.getAudioTracks().length&&!LV.region);ocrButton();
+   if(!LV.ocr)toast("علامة تبويب مع صوت: يُترجم الكلام المسموع فقط. لقراءة نص على الشاشة حدّد منطقته أو فعّل «قراءة نص الشاشة».")}
   LV.stream.getVideoTracks().forEach(tr=>tr.addEventListener("ended",()=>liveStop()));
   auStart(LV.stream);
   $("lvEmpty").hidden=true;$("lvBar").hidden=false;$("lvHint").hidden=false;$("lvStage").classList.add("on");
@@ -1911,7 +1921,7 @@ addEventListener("resize",drawSel);$("lvVideo").addEventListener("loadedmetadata
   st.addEventListener("pointermove",e=>{if(!p0)return;const p=pos(e);LV.region=[Math.min(p0[0],p[0]),Math.min(p0[1],p[1]),Math.abs(p[0]-p0[0]),Math.abs(p[1]-p0[1])];drawSel()});
   st.addEventListener("pointerup",()=>{if(!p0)return;p0=null;
     if(!LV.region||LV.region[2]<.04||LV.region[3]<.03){LV.region=null;toast("اسحب مستطيلاً حول مكان الكلام")}
-    else toast("حُددت المنطقة: ستُقرأ هذه المنطقة فقط");
+    else{LV.ocr=true;ocrButton();toast("حُددت المنطقة: ستُقرأ هذه المنطقة فقط")}
     store.set("ag_lvreg",LV.region);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen=""})})();
 $("lvScreen").onclick=()=>liveStart("screen");
 $("lvCam").onclick=()=>liveStart("cam");
@@ -1935,7 +1945,7 @@ function bandOf(m,thr,img){let r0=1e9,r1=-1,n=0;for(let gy=0;gy<m.gh;gy++)for(le
   return (y1-y0)<img.height*.6?[y0,y1]:null}
 function cropRows(c,band){if(!band)return c;const o=document.createElement("canvas");o.width=c.width;o.height=band[1]-band[0];o.getContext("2d").drawImage(c,0,band[0],c.width,o.height,0,0,c.width,o.height);return o}
 async function liveTick(){
-  if(LV.busy||!LV.stream)return;const c=liveFrame();if(!c)return;const t=grayThumb(c);const now=performance.now();
+  if(LV.busy||!LV.stream||!LV.ocr)return;const c=liveFrame();if(!c)return;const t=grayThumb(c);const now=performance.now();
   const thr=LV.kind==="cam"?14:4.5;
   if(!LV.ref||LV.ref.g.length!==t.g.length){LV.ref=t;LV.prev=t;LV.readT=now;LV.changed=false;await liveRead(c);return}
   const sinceRef=cellDiff(t,LV.ref,10),movedNow=LV.prev&&LV.prev.g.length===t.g.length?cellDiff(t,LV.prev,10):sinceRef;LV.prev=t;
@@ -2055,6 +2065,9 @@ async function auShow(text,asrMs){
   lvChip(`كلام: ${fmt((asrMs/1000).toFixed(1))} ث + ترجمة ${fmt(((performance.now()-t0)/1000).toFixed(1))} ث`,"live");
   if(AU.voice){deviceSpeak(out,t).catch(()=>{})}
   addHistory({time:stamp(),source:"كلام مسموع: "+text.slice(0,600),translation:out,from:"auto",to:t,style:S.tStyle,kind:"shot"})}
+function ocrButton(){const b=$("lvOcr");if(!b)return;b.setAttribute("aria-pressed",!!LV.ocr);b.classList.toggle("on",!!LV.ocr)}
+$("lvOcr").onclick=()=>{LV.ocr=!LV.ocr;ocrButton();LV.ref=null;LV.seen="";if(!LV.ocr){LV.lines=[];pipUpdate()}
+  toast(LV.ocr?"قراءة نص الشاشة تعمل":"أُوقفت قراءة نص الشاشة؛ يُترجم الكلام المسموع فقط")};
 function auButtons(){$("lvAudio").setAttribute("aria-pressed",AU.on);$("lvAudio").classList.toggle("on",AU.on);
   $("lvVoice").setAttribute("aria-pressed",AU.voice);$("lvVoice").classList.toggle("on",AU.voice)}
 $("lvAudio").onclick=()=>{AU.on=!AU.on;store.set("ag_lvaudio",AU.on);auButtons();
