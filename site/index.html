@@ -658,6 +658,9 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
   .x-win,.x-list{width:84%}
 }
 @media (prefers-reduced-motion:reduce){.xp-sc.on *{animation-duration:.01s!important;animation-delay:0s!important}}
+.pr-ver{margin-top:8px;font-size:.86rem;color:var(--muted,#9aa3c7)}.pr-ver b{color:var(--gold,#e7b964)}.pr-ver a{color:inherit;text-decoration:underline}
+.pr-new{max-width:640px;margin:18px auto 0;text-align:start;padding:14px 18px;border-radius:14px;border:1px solid rgba(231,185,100,.35);background:rgba(231,185,100,.06)}
+.pr-new b{display:block;margin-bottom:6px;color:var(--gold,#e7b964)}.pr-new ul{margin:0}
 </style>
 </head>
 <body>
@@ -752,6 +755,7 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
           <a class="btn ghost" href="#tr">جرّب الترجمة في المتصفح</a>
         </div>
         <div class="pr-req">مجاني لويندوز 10 و11، ولا يحتاج حساباً.</div>
+        <div class="pr-ver" id="prVer"><b>الإصدار 1.5.0</b> · محدَّث 1 ديسمبر 2026 · <a href="https://github.com/msjtr/arabize-game/releases/latest" rel="noopener">ما الجديد</a></div>
       </div>
       <figure class="xp" id="xp" style="margin:0" aria-label="فيديو الشرح">
         <div class="xp-stage"><div class="xp-sc" data-n="0" aria-hidden="true"><div class="x-win"><div class="t">ArabizeGame-Windows.zip <svg class="ic"><use href="#i-dl"/></svg></div><div class="x-prog"><i></i></div><div class="d"><span class="x-ok"><svg class="ic"><use href="#i-check"/></svg>جاهز للتشغيل</span><span>مجاني</span></div></div></div><div class="xp-sc" data-n="1" aria-hidden="true"><div class="x-list"><div class="x-row pick"><svg class="ic"><use href="#i-pad"/></svg><span>Game.exe</span><i class="x-tg"></i></div><div class="x-row"><svg class="ic"><use href="#i-monitor"/></svg><span>Launcher.exe</span><i class="x-tg"></i></div><div class="x-row"><svg class="ic"><use href="#i-monitor"/></svg><span>Discord.exe</span><i class="x-tg"></i></div><span class="x-live"><i></i>الترجمة تعمل</span></div></div><div class="xp-sc" data-n="2" aria-hidden="true"><div class="x-game"></div><div class="x-en">Where is the old bridge?</div><div class="x-sub s3">أين الجسر القديم؟</div><i class="x-hand"></i><div class="x-pal"><i style="background:#fff"></i><i style="background:#f6dca0"></i><i style="background:#4fd8ff"></i></div></div><div class="xp-sc" data-n="3" aria-hidden="true"><div class="x-two"><div><div class="x-tv"><div class="x-game"></div><div class="x-sub">أين الجسر القديم؟</div></div><div class="x-cap">شاشة أو تلفزيون</div></div><div><div class="x-vr"><div class="pn">أين الجسر القديم؟</div></div><div class="x-cap">داخل النظارة</div></div></div></div></div>
@@ -813,6 +817,16 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
     <section class="pr-end">
       <h2>جاهز تلعب بالعربي؟</h2>
       <p class="lede" style="margin:0 auto">حمّل البرنامج، فك الضغط، وشغّل ArabizeGame.exe. فيديو الشرح يبدأ معك من أول مرة.</p>
+      <div class="pr-new">
+        <b>جديد في الإصدار 1.5.0</b>
+        <ul class="ck">
+          <li>ترجمة محلية مجانية على جهازك بدون إنترنت ولا مفتاح، ونصوص اللعبة لا تخرج من الكمبيوتر.</li>
+          <li>ترجمة الكلام المسموع في اللعبة أو الفيديو، بطبقة مستقلة على الشاشة.</li>
+          <li>يلتقط سطر الترجمة الجديد حتى لو كانت الخلفية ثابتة، ويقرأ الجزء الذي تغيّر فقط فيصير أسرع.</li>
+          <li>تقسيم الشاشة: مناطق للحوار والمهمة والخيارات، ومناطق يتجاهلها مثل الذخيرة والخريطة.</li>
+          <li>فحص كل ترجمة قبل عرضها: الأرقام والأزرار والأسماء، ولا تُعرض ترجمة غير سليمة.</li>
+        </ul>
+      </div>
       <div class="pr-cta">
         <a class="btn" href="https://github.com/msjtr/arabize-game/releases/latest/download/ArabizeGame-Windows.zip" rel="noopener"><svg class="ic sm"><use href="#i-dl"/></svg>تحميل البرنامج لويندوز</a>
         <a class="btn ghost" href="#tr">جرّب الترجمة في المتصفح</a>
@@ -825,7 +839,7 @@ kbd{font-family:var(--latin);direction:ltr;display:inline-block;font-size:12px;p
     <div class="pcapp" id="pcapp">
       <span class="i3d" data-i="monitor" data-h="blue"></span>
       <div><b>العب بلغتك، بدون ما تغيّر شيئاً في اللعبة</b><small>برنامج عرّب لعبتك للكمبيوتر: ترجمة فورية فوق أي لعبة على ويندوز، في ملء الشاشة وداخل الواقع الافتراضي، بدون تسجيل. مجاني لويندوز 10 و11.</small></div>
-      <a href="https://github.com/msjtr/arabize-game/releases/latest/download/ArabizeGame-Windows.zip" rel="noopener"><svg class="ic sm"><use href="#i-dl"/></svg>تحميل البرنامج</a>
+      <a href="https://github.com/msjtr/arabize-game/releases/latest/download/ArabizeGame-Windows.zip" rel="noopener"><svg class="ic sm"><use href="#i-dl"/></svg>تحميل البرنامج 1.5.0</a>
     </div>
     <div class="modes" role="tablist" aria-label="طريقة الإدخال">
       <button class="mode on" data-m="shot" role="tab"><span class="i3d" data-i="scan" data-l="6"></span><span><b>لقطة من اللعبة</b><small>ارفع صورة الشاشة فيقرأ النص ويرتّب الحوار والمهمة والخيارات</small></span></button>
@@ -1588,13 +1602,23 @@ const FREE={
     const all=await this.translate(blocks.map(b=>b.original).join("\n"),src.value==="auto"?"auto":src.value,t,terms,signal);
     let parts=all.text.split("\n").map(x=>x.trim()).filter(Boolean);
     if(parts.length!==blocks.length){parts=[];for(const b of blocks)parts.push((await this.translate(b.original,"auto",t,terms,signal)).text)}
-    blocks.forEach((b,i)=>b.translation=parts[i]);
+    blocks.forEach((b,i)=>b.translation=trOk(b.original,parts[i]||"")?parts[i]:"");   // a bad translation is not shown (1.5)
     const sp=blocks.filter(b=>b.speaker);
     if(sp.length){const st=await this.translate(sp.map(b=>b.speaker).join("\n"),"auto",t,[],signal);const ps=st.text.split("\n");sp.forEach((b,i)=>b.speaker_tr=(ps[i]||b.speaker).trim())}
     const counts={dialogue:0,choice:0,quest:0};blocks.forEach(b=>{if(counts[b.type]!==undefined)counts[b.type]++});
     const scene=[counts.dialogue&&"حوار",counts.quest&&"مهمة",counts.choice&&`${fmt(counts.choice)} خيارات`].filter(Boolean).join("، ");
     return {lang:normLang(all.lang),scene:scene?("في هذه اللقطة: "+scene+"."):"",blocks}}
 };
+/* 1.5: never show English as the "translation", or a line that lost its numbers or [E]/{0} */
+const AR_DIG={"٠":"0","١":"1","٢":"2","٣":"3","٤":"4","٥":"5","٦":"6","٧":"7","٨":"8","٩":"9"};
+function trOk(src,out){if(!out||!out.trim())return false;
+  const nums=t=>(t.replace(/[٠-٩]/g,d=>AR_DIG[d]).match(/(?<![A-Za-z])\d+(?:[.,:]\d+)*(?![A-Za-z\d])/g)||[]).map(n=>n.replace(/,/g,""));
+  const have=nums(out);for(const n of nums(src)){const i=have.indexOf(n);if(i<0)return false;have.splice(i,1)}
+  for(const k of (src.match(/\{[^{}\s]{0,24}\}|%\d*\$?[sdif]|\[[A-Za-z0-9 +]{1,8}\]/g)||[]))if(!out.includes(k))return false;
+  const words=src.trim().split(/\s+/).length;
+  if(words>2&&out.trim().toLowerCase()===src.trim().toLowerCase())return false;
+  if(/(\b\S{2,}\b)(?:[\s،,]+\1\b){3,}/u.test(out))return false;
+  return out.length<=src.length*4+30}
 const TESS={auto:"eng",en:"eng",fr:"fra",es:"spa",de:"deu",it:"ita",pt:"por",tr:"tur",ru:"rus",uk:"ukr",pl:"pol",nl:"nld",id:"ind",vi:"vie",ja:"jpn",ko:"kor","zh-CN":"chi_sim","zh-TW":"chi_tra",ar:"ara",fa:"fas",ur:"urd",hi:"hin",th:"tha"};
 getSample();
 const glossFor=text=>{const low=text.toLowerCase();return gloss.filter(g=>low.includes(g.from.toLowerCase())).slice(0,80)};
@@ -1859,7 +1883,7 @@ async function liveStart(kind){
   LV.kind=kind;const v=$("lvVideo");v.srcObject=LV.stream;try{await v.play()}catch(e){}
   LV.stream.getVideoTracks().forEach(tr=>tr.addEventListener("ended",()=>liveStop()));
   $("lvEmpty").hidden=true;$("lvBar").hidden=false;$("lvHint").hidden=false;$("lvStage").classList.add("on");
-  LV.prev=null;LV.changed=true;LV.still=0;LV.seen="";drawSel();
+  LV.prev=null;LV.ref=null;LV.changed=true;LV.still=0;LV.seen="";drawSel();
   clearInterval(LV.timer);if(LV.worker)LV.worker.terminate();LV.worker=null;
   try{LV.worker=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${kind==="cam"?500:250})`],{type:"text/javascript"})));LV.worker.onmessage=liveTick}
   catch(e){LV.timer=setInterval(liveTick,kind==="cam"?500:250)}
@@ -1884,35 +1908,50 @@ addEventListener("resize",drawSel);$("lvVideo").addEventListener("loadedmetadata
   st.addEventListener("pointerup",()=>{if(!p0)return;p0=null;
     if(!LV.region||LV.region[2]<.04||LV.region[3]<.03){LV.region=null;toast("اسحب مستطيلاً حول مكان الكلام")}
     else toast("حُددت المنطقة: ستُقرأ هذه المنطقة فقط");
-    store.set("ag_lvreg",LV.region);drawSel();LV.prev=null;LV.changed=true;LV.seen=""})})();
+    store.set("ag_lvreg",LV.region);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen=""})})();
 $("lvScreen").onclick=()=>liveStart("screen");
 $("lvCam").onclick=()=>liveStart("cam");
 $("lvStop").onclick=()=>liveStop();
 $("lvRegion").onclick=()=>toast("اسحب على الصورة حول صندوق الكلام في اللعبة");
-$("lvFull").onclick=()=>{LV.region=null;store.set("ag_lvreg",null);drawSel();LV.prev=null;LV.changed=true;LV.seen="";toast("ستُقرأ الشاشة كاملة")};
+$("lvFull").onclick=()=>{LV.region=null;store.set("ag_lvreg",null);drawSel();LV.prev=null;LV.ref=null;LV.changed=true;LV.seen="";toast("ستُقرأ الشاشة كاملة")};
 function liveFrame(){let v=$("lvVideo");if(document.hidden&&LV.pip&&!LV.pip.closed){const pv=LV.pip.document.getElementById("v");if(pv&&pv.videoWidth)v=pv}
   const W=v.videoWidth,H=v.videoHeight;if(!W||!H)return null;
   const [x,y,w,h]=LV.region||[0,0,1,1],sw=Math.max(8,Math.round(w*W)),sh=Math.max(8,Math.round(h*H));
   const c=document.createElement("canvas");c.width=sw;c.height=sh;c.getContext("2d").drawImage(v,Math.round(x*W),Math.round(y*H),sw,sh,0,0,sw,sh);return c}
-function grayThumb(c){const t=document.createElement("canvas");t.width=160;t.height=Math.max(1,Math.round(160*c.height/c.width));
-  const x=t.getContext("2d",{willReadFrequently:true});x.drawImage(c,0,0,t.width,t.height);const d=x.getImageData(0,0,t.width,t.height).data;
-  const g=new Uint8Array(d.length/4);for(let i=0;i<g.length;i++)g[i]=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;return g}
+function grayThumb(c){const t=document.createElement("canvas");t.width=Math.min(320,c.width);t.height=Math.max(1,Math.round(t.width*c.height/c.width));
+  const x=t.getContext("2d",{willReadFrequently:true});x.imageSmoothingEnabled=true;x.imageSmoothingQuality="medium";x.drawImage(c,0,0,t.width,t.height);const d=x.getImageData(0,0,t.width,t.height).data;
+  const g=new Float32Array(d.length/4);for(let i=0;i<g.length;i++)g[i]=d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114;return {g,w:t.width,h:t.height}}
+/* change in each 10x10 square of the thumbnail: a new subtitle on a still picture changes a few squares a lot,
+   which an average over the whole picture never noticed (1.5 fix) */
+function cellDiff(a,b,cell){const gw=Math.floor(a.w/cell)||1,gh=Math.floor(a.h/cell)||1,out=new Float32Array(gw*gh);
+  for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){let s=0;for(let y=gy*cell;y<(gy+1)*cell&&y<a.h;y++){const r=y*a.w;for(let x=gx*cell;x<(gx+1)*cell&&x<a.w;x++)s+=Math.abs(a.g[r+x]-b.g[r+x])}
+    out[gy*gw+gx]=s/(cell*cell)}return {d:out,gw,gh}}
+function bandOf(m,thr,img){let r0=1e9,r1=-1,n=0;for(let gy=0;gy<m.gh;gy++)for(let gx=0;gx<m.gw;gx++)if(m.d[gy*m.gw+gx]>=thr){n++;r0=Math.min(r0,gy);r1=Math.max(r1,gy)}
+  if(r1<0||n/(m.gw*m.gh)>=.3)return null;const k=img.height/(m.gh*10),y0=Math.max(0,Math.floor((r0-1)*10*k)),y1=Math.min(img.height,Math.ceil((r1+2)*10*k));
+  return (y1-y0)<img.height*.6?[y0,y1]:null}
+function cropRows(c,band){if(!band)return c;const o=document.createElement("canvas");o.width=c.width;o.height=band[1]-band[0];o.getContext("2d").drawImage(c,0,band[0],c.width,o.height,0,0,c.width,o.height);return o}
 async function liveTick(){
-  if(LV.busy||!LV.stream)return;const c=liveFrame();if(!c)return;const g=grayThumb(c);
-  let diff=255;if(LV.prev&&LV.prev.length===g.length){let s=0;for(let i=0;i<g.length;i++)s+=Math.abs(g[i]-LV.prev[i]);diff=s/g.length}
-  LV.prev=g;const sens=LV.kind==="cam"?7:2.5;
-  const now=performance.now();
-  if(diff>sens){if(!LV.changed){LV.changed=true;LV.moveT=now}LV.still=0;
-    // a game picture rarely stands still (camera, water, effects): while it keeps moving, read anyway every ~0.9 s
-    if(now-LV.moveT>=900&&now-(LV.readT||0)>=900){LV.readT=now;await liveRead(c)}
+  if(LV.busy||!LV.stream)return;const c=liveFrame();if(!c)return;const t=grayThumb(c);const now=performance.now();
+  const thr=LV.kind==="cam"?14:4.5;
+  if(!LV.ref||LV.ref.g.length!==t.g.length){LV.ref=t;LV.prev=t;LV.readT=now;LV.changed=false;await liveRead(c);return}
+  const sinceRef=cellDiff(t,LV.ref,10),movedNow=LV.prev&&LV.prev.g.length===t.g.length?cellDiff(t,LV.prev,10):sinceRef;LV.prev=t;
+  const any=m=>m.d.some(v=>v>=thr);
+  if(!any(sinceRef)){LV.changed=false;
+    if(now-(LV.readT||0)>=2500){LV.readT=now;LV.ref=t;await liveRead(c)}   // safety read: nothing stays unread for long
     return}
-  if(!LV.changed)return;LV.changed=false;LV.readT=now;await liveRead(c)}
+  if(!LV.changed){LV.changed=true;LV.moveT=now;LV.stillT=now}
+  const gap=Math.max(900,(LV.ocrMs||0)*1.3);
+  if(any(movedNow)){LV.stillT=now;
+    // a game picture rarely stands still (camera, water, effects): while it keeps moving, read anyway
+    if(now-LV.moveT>=900&&now-(LV.readT||0)>=gap){LV.readT=now;const band=bandOf(sinceRef,thr,c);LV.ref=t;LV.changed=false;await liveRead(cropRows(c,band))}
+    return}
+  if(now-LV.stillT>=200){LV.readT=now;const band=bandOf(sinceRef,thr,c);LV.ref=t;LV.changed=false;await liveRead(cropRows(c,band))}}
 async function liveRead(c){
   LV.busy=true;lvChip("يقرأ النص…","live");const t0=performance.now();
   try{
     const sample=await getSample();if(!sample)throw {code:"capability_disabled"};
-    const blob=await new Promise(r=>c.toBlob(r,"image/png"));const t=tgt.value;LV.ctl=new AbortController();
-    const data=await readFrame(sample,blob,t,LV.ctl.signal,orig=>similar(orig,LV.seen));
+    const t=tgt.value;LV.ctl=new AbortController();
+    const data=await readFrame(sample,c,t,LV.ctl.signal,orig=>similar(orig,LV.seen));LV.ocrMs=performance.now()-t0;
     if(!data||data.same){lvChip("لا نص جديد","live");return}
     const blocks=data.blocks||[];const orig=blocks.map(b=>b.original).join("\n");
     if(!blocks.length){lvChip("لا يوجد نص على الشاشة","live");return}
@@ -2153,7 +2192,7 @@ function miniLoop(reset){clearTimeout(miniT);if(curView!=="sc")return;if(reset)m
 /* ============ boot ============ */
 applyAll();setMode(S.mode);renderGloss();renderHist();onInput();outCount();loadPlayer("");setChip(null);renderScene(null);busy(false);measureTop();
 show(location.hash.slice(1),true);
-window.__ag={splitText,extract,buildPrompt,buildShotPrompt,detectLang,toLines,cleanBlocks,sceneToLines};
+window.__ag={splitText,extract,buildPrompt,buildShotPrompt,detectLang,toLines,cleanBlocks,sceneToLines,grayThumb,cellDiff,bandOf,trOk};
 })();
 </script>
 </body>
