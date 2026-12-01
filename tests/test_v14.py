@@ -367,5 +367,6 @@ def test_typed_out_line_held_back_is_still_translated_when_the_screen_goes_still
             break
         time.sleep(0.05)
     shown = [it for it in lt.visible_items() if it["src"] == full]
-    assert shown and shown[0]["tr"].endswith("sunset.")
+    from conftest import fake_ar
+    assert shown and shown[0]["tr"].endswith(fake_ar("sunset."))
     lt._pool.shutdown(wait=False)

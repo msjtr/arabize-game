@@ -30,7 +30,7 @@ class Plain(Engine):
 
     def translate(self, r):
         Plain.seen.append(r.text)
-        return "ع: " + r.text, "en"
+        return "هذه ترجمة عربية تجريبية للنص الأصلي كاملاً: " + r.text, "en"
 
 
 class Smart(Plain):
@@ -38,7 +38,7 @@ class Smart(Plain):
 
     def translate(self, r):
         Smart.got.append(r.glossary)
-        return "ع: " + r.text, "en"
+        return "هذه ترجمة عربية تجريبية للنص الأصلي كاملاً: " + r.text, "en"
 
 
 def test_manager_uses_the_dictionary_with_plain_and_smart_engines(env_ctrl, monkeypatch):
@@ -60,9 +60,15 @@ def test_glossary_reaches_the_live_pipeline(env_ctrl):
     env_ctrl.settings.update_profile("glossary", [{"src": "Mara", "tr": "مارا", "kind": "character"}, {"src": "", "tr": "x"}])
     w = LiveTranslator(env_ctrl.settings, env_ctrl.store, env_ctrl.manager)
     seen = []
-    w.manager = type("M", (), {"translate": lambda self, req: seen.append(req.glossary) or
-                               type("R", (), {"text": req.text, "engine": "x", "source": "engine"})()})()
-    w._translate_items([{"label": "", "src": "Mara waits"}], env_ctrl.settings.profile)
+    R = type("R", (), {"text": "مارا تنتظر", "engine": "x", "source": "engine"})
+
+    def lines(self, texts, src, tgt, style, ctx, gl):
+        seen.append(gl)
+        return [R() for _ in texts]
+    w.manager = type("M", (), {"translate_lines": lines})()
+    import time as _t
+    w._seen["k"] = {"item": {}, "first": _t.monotonic(), "last": _t.monotonic()}
+    w._translate_items([{"label": "", "src": "Mara waits", "key": "k"}], env_ctrl.settings.profile)
     assert seen[0] == (("Mara", "مارا"),)
 
 

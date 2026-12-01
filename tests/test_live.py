@@ -196,5 +196,6 @@ def test_typewriter_line_is_translated_in_full(app, env):
     assert pump(app, 15, lambda: results and any("before sunset" in it["src"] and it["tr"] for it in results[-1]["items"]))
     final = [it for it in results[-1]["items"] if "sunset" in it["src"]][0]
     print("\ntypewriter final:", final["src"], "->", final["tr"], "| google calls:", Fake.calls["google"])
-    assert final["tr"].rstrip(".").endswith("before sunset") and Fake.calls["google"] <= 8   # not one request per letter
+    from conftest import fake_ar
+    assert final["tr"].rstrip(".").endswith(fake_ar("before sunset")) and Fake.calls["google"] <= 8   # not one request per letter
     lt.stop(); lt.wait(5000); game.close()

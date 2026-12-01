@@ -6,7 +6,7 @@ from arabize.capture import ChangeDetector
 from arabize.config import Settings
 from arabize.engines import AllEnginesFailed, Request
 from arabize.textproc import Line, TextTracker, group_lines, is_noise, normalize_key, similarity
-from conftest import Fake
+from conftest import Fake, fake_ar
 
 
 # ---------- text ----------
@@ -41,7 +41,7 @@ def test_tracker_skips_repeats_and_ocr_jitter():
 
 # ---------- change detection ----------
 def test_change_detector_fires_once_after_text_settles():
-    cd = ChangeDetector(sensitivity=3, stable_ms=200)
+    cd = ChangeDetector(sensitivity=3, stable_ms=200, idle_s=0)   # no safety re-read in this test
     blank = np.zeros((200, 600, 3), np.uint8)
     text = blank.copy(); text[80:120, 50:500] = 255
     t = 0.0
@@ -101,7 +101,7 @@ def test_fallback_to_next_engine(env):
     s, st, m = env
     Fake.mode["google"] = "500"
     r = m.translate(Request("Open the gate", "auto", "ar"))
-    assert r.engine == "mymemory" and r.text == "م:Open the gate"
+    assert r.engine == "mymemory" and r.text == "م:" + fake_ar("Open the gate")
     assert Fake.calls["google"] == 3   # 1 try + 2 retries
 
 
@@ -134,7 +134,7 @@ def test_claude_and_deepl_formats(env):
     assert r.engine == "claude" and r.text == "قف! من هناك؟" and r.detected == "en"
     Fake.mode["claude"] = "401"
     r = m.translate(Request("New text here", "auto", "ar"))
-    assert r.engine == "deepl" and r.text == "د:New text here"
+    assert r.engine == "deepl" and r.text == "د:" + fake_ar("New text here")
     assert Fake.calls["claude"] == 2   # 401 is not retried
 
 
@@ -180,12 +180,27 @@ def test_slow_engine_is_overtaken_by_the_next_one(env):
     from conftest import Fake
     s, st, m = env
     m.HEDGE_S = 0.1
+    s.data["engines"]["deepl_key"] = "test:fx"
+    s.data["engines"]["order"] = ["google", "deepl", "mymemory"]
+    s.data["engines"]["enabled"].update(deepl=True)
     Fake.mode["google"] = "slow"                       # 350 ms
     t = _t.perf_counter()
     r = m.translate(Request("Open the old gate", "en", "ar"), use_memory=False)
     ms = (_t.perf_counter() - t) * 1000
     Fake.mode["google"] = "ok"
-    assert r.engine == "mymemory" and ms < 330, (r.engine, ms)
+    assert r.engine == "deepl" and ms < 330, (r.engine, ms)
+
+
+def test_mymemory_is_not_raced_against_a_slow_engine(env):
+    """MyMemory's free daily quota is small: it is used when the engines before it fail, never in a race."""
+    from arabize.engines import Request
+    from conftest import Fake
+    s, st, m = env
+    m.HEDGE_S = 0.05
+    Fake.mode["google"] = "slow"
+    r = m.translate(Request("Open the old gate", "en", "ar"), use_memory=False)
+    Fake.mode["google"] = "ok"
+    assert r.engine == "google" and Fake.calls["mymemory"] == 0
 
 
 def test_kept_alive_connection_is_reused(env):

@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import sys
 import tempfile
@@ -12,6 +13,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("ARABIZE_HOME", tempfile.mkdtemp(prefix="arabize-test-"))
+
+_AR = str.maketrans("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    "ابتثجحخدذرزسشصضطظعغفقكلمنه" * 2)
+
+
+def fake_ar(text: str) -> str:
+    """A stand-in "translation": the same text in Arabic letters (numbers, [E], {0}, tokens like QXZ0 kept)."""
+    return re.sub(r"QXZ\d+|\[[^\]]*\]|\{[^}]*\}|%[sd]|[A-Za-z]+",
+                  lambda m: m.group(0) if m.group(0)[:1] in "[{%" or m.group(0).startswith("QXZ") else m.group(0).translate(_AR),
+                  text)
+
 
 FAKE_AR = {"Press any button to continue your adventure.": "اضغط أي زر لمتابعة مغامرتك.",
            "Halt! Who goes there?": "قف! من هناك؟"}
@@ -54,12 +66,12 @@ class Fake(BaseHTTPRequestHandler):
         if u.path.startswith("/google"):
             Fake.calls["google"] += 1
             if self._fail("google"): return
-            t = FAKE_AR.get(q["q"], "ع:" + q["q"])
+            t = "\n".join(FAKE_AR.get(x, "ع:" + fake_ar(x)) for x in q["q"].split("\n"))
             self._send(200, [[[t, q["q"], None, None, 10]], None, "en", None, None, None, 1.0, [], [["en"], None, [1.0], ["en"]]])
         elif u.path.startswith("/mymemory"):
             Fake.calls["mymemory"] += 1
             if self._fail("mymemory"): return
-            t = FAKE_AR.get(q["q"], "م:" + q["q"])
+            t = FAKE_AR.get(q["q"], "م:" + fake_ar(q["q"]))
             self._send(200, {"responseData": {"translatedText": t, "match": 0.9, "detectedLanguage": "en"},
                              "responseStatus": 200, "responseDetails": "", "matches": []})
 
@@ -73,13 +85,13 @@ class Fake(BaseHTTPRequestHandler):
             req = json.loads(body)
             src = req["messages"][0]["content"].split("<source>\n")[1].split("\n</source>")[0]
             self._send(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": req["model"],
-                             "content": [{"type": "text", "text": f"<lang>en</lang><translation>{FAKE_AR.get(src, 'ذ:' + src)}</translation>"}],
+                             "content": [{"type": "text", "text": f"<lang>en</lang><translation>{FAKE_AR.get(src, 'ذ:' + fake_ar(src))}</translation>"}],
                              "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 10}})
         elif self.path.startswith("/deepl"):
             Fake.calls["deepl"] += 1
             if self._fail("deepl"): return
             q = dict(urllib.parse.parse_qsl(body.decode()))
-            self._send(200, {"translations": [{"detected_source_language": "EN", "text": "د:" + q["text"]}]})
+            self._send(200, {"translations": [{"detected_source_language": "EN", "text": "د:" + fake_ar(q["text"])}]})
 
 
 @pytest.fixture(scope="session")
@@ -101,6 +113,7 @@ def env(tmp_path, fake_server):
         Fake.mode[k] = "ok"; Fake.calls[k] = 0
     s = Settings(tmp_path / "s.json")
     st = Store(tmp_path / "m.sqlite3")
+    s.data["engines"]["enabled"]["mymemory"] = True      # the engine tests use the whole chain
     m = Manager(s, st, sleep=lambda x: None)
     m.overrides_endpoint = {e: f"{fake_server}/{e}" for e in ("google", "mymemory", "claude", "deepl")}
     return s, st, m
@@ -118,3 +131,9 @@ def env_ctrl(tmp_path):
     yield c
     c.game_timer.stop()
     c.overlay.clear(animate=False)
+
+
+@pytest.fixture
+def qapp():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
