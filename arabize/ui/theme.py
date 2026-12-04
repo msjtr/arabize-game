@@ -62,7 +62,7 @@ def display_font(px: int) -> QFont:
 
 QSS = f"""
 * {{ color: {MIST}; outline: none; }}
-QMainWindow, QDialog#Tutorial {{ background: {INK}; }}
+QMainWindow, QDialog#Tutorial, QDialog#Wizard {{ background: {INK}; }}
 QWidget#Root {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0B1030, stop:0.55 {INK}, stop:1 #0A0D1E); }}
 QWidget#Sidebar {{ background: rgba(255,255,255,0.025); border-left: 1px solid {LINE}; }}
 QLabel#Brand {{ color: {GOLD2}; }}

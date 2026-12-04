@@ -8,13 +8,16 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, 
 from ..config import APP_NAME_AR, APP_NAME_EN, APP_VERSION
 from . import icons, theme
 from .pages import DevicePage, EnginesPage, GamesPage, HelpPage, HistoryPage, HomePage, HotkeysPage, LookPage, ScreensPage
+from .pages2 import DiagnosticsPage, ModelsPage, SpeechPage
 from .widgets import Toast
 
-NAV = [("power", "التشغيل", HomePage, "gold"), ("monitor", "الشاشة والمنطقة", ScreensPage, "blue"),
-       ("palette", "المظهر والقوالب", LookPage, "rose"), ("lang", "المحركات واللغة", EnginesPage, "cyan"),
-       ("games", "الألعاب", GamesPage, "violet"), ("hist", "السجل", HistoryPage, "emerald"),
-       ("keyboard", "الاختصارات", HotkeysPage, "slate"), ("cpu", "الجهاز والأداء", DevicePage, "cyan"),
-       ("help", "المساعدة", HelpPage, "coral")]
+NAV = [("power", "التشغيل", HomePage, "gold", "home"), ("monitor", "الشاشة والمنطقة", ScreensPage, "blue", "screens"),
+       ("chat", "ترجمة الصوت", SpeechPage, "violet", "speech"),
+       ("palette", "الشريط العائم وVR", LookPage, "rose", "look"), ("lang", "المحركات واللغة", EnginesPage, "cyan", "engines"),
+       ("download", "النماذج", ModelsPage, "emerald", "models"),
+       ("games", "الألعاب", GamesPage, "violet", "games"), ("hist", "السجل", HistoryPage, "emerald", "history"),
+       ("keyboard", "الاختصارات", HotkeysPage, "slate", "hotkeys"), ("cpu", "الجهاز والأداء", DevicePage, "cyan", "device"),
+       ("info", "التشخيص", DiagnosticsPage, "gold", "diagnostics"), ("help", "المساعدة", HelpPage, "coral", "help")]
 
 
 class MainWindow(QMainWindow):
@@ -40,7 +43,7 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.navgroup = QButtonGroup(self)
         self.pages = []
-        for i, (ic, text, cls, hue) in enumerate(NAV):
+        for i, (ic, text, cls, hue, _key) in enumerate(NAV):
             b = QPushButton(icons.tile_icon(ic, hue, 32), "  " + text)
             b.setObjectName("Nav"); b.setCheckable(True); b.setIconSize(QSize(32, 32))
             b.clicked.connect(lambda _=False, i=i: self.go(i))
@@ -82,7 +85,7 @@ class MainWindow(QMainWindow):
         self.pages[i].refresh()
 
     def go_name(self, name: str):
-        idx = {"screens": 1, "look": 2, "engines": 3, "games": 4, "history": 5, "hotkeys": 6, "device": 7, "help": 8, "home": 0}.get(name, 0)
+        idx = next((i for i, n in enumerate(NAV) if n[4] == name), 0)
         self.go(idx)
 
     def _set_adv(self, on: bool):

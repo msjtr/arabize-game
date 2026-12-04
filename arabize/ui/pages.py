@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QVBoxLayout, QWidget)
 
 from .. import styles
-from ..config import APP_NAME_AR, APP_NAME_EN, APP_VERSION, DEFAULT_HOTKEYS, ENGINE_INFO, LANGUAGES, data_dir
+from ..config import APP_NAME_AR, APP_NAME_EN, APP_VERSION, DEFAULT_HOTKEYS, ENGINE_INFO, LANGUAGES, SECRET_FIELDS, data_dir
 from ..screens import screen_label
 from . import icons, theme
 from .widgets import (Chips, ColorPick, FontPicker, MonitorMap, PowerButton, SubtitlePreview, TemplateGallery, ValueSlider,
@@ -524,6 +524,9 @@ class LookPage(Page):
         self.vcolor = ColorPick(["#FFFFFF", "#FFE14D", "#F6DCA0", "#9FE8FF"], "#FFFFFF"); self.vcolor.changed.connect(lambda c: self._v("color", c))
         self.vopa = ValueSlider(0, 100, 5, "%", 80); self.vopa.valueChanged.connect(lambda v: self._v("bg_opacity", int(v)))
         self.vorig = QCheckBox(); self.vorig.toggled.connect(lambda b: self._v("show_original", b))
+        self.vlock = QCheckBox(); self.vlock.toggled.connect(lambda b: self._v("size_lock", b))
+        l3.addWidget(row("قفل حجم الترجمة", self.vlock,
+                         "مفعّل افتراضياً: نفس حجم الحروف ونفس حجم اللوحة لكل سطر، فلا تكبر اللوحة أو تصغر أو تقفز مع طول الجملة"))
         for lab, w in (("المسافة أمام العين", self.vdist), ("عرض اللوحة", self.vwid), ("الارتفاع (سالب = أسفل النظر)", self.vh),
                        ("يمين / يسار", self.vside), ("حجم الخط", self.vsize)):
             l3.addWidget(row(lab, w))
@@ -651,7 +654,7 @@ class LookPage(Page):
 
     def refresh(self):
         s, v = self.prof["display"]["screen"], self.prof["display"]["vr"]
-        widgets = [self.anchor, self.bold, self.orig, self.vorig, self.layers_on, self.blend, self.steady, self.recordable] + [w[k] for w in self.layer_w.values() for k in ("on", "anchor")]
+        widgets = [self.anchor, self.bold, self.orig, self.vorig, self.vlock, self.layers_on, self.blend, self.steady, self.recordable] + [w[k] for w in self.layer_w.values() for k in ("on", "anchor")]
         for w in widgets:
             w.blockSignals(True)
         self.gallery.set_templates(self.ctrl.templates(), s.get("template", "custom"))
@@ -680,6 +683,7 @@ class LookPage(Page):
         rows = [(HotkeysPage.NAMES[k], hk.get(k, "")) for k in HotkeysPage.NAMES if k.startswith("vr_")] + [(HotkeysPage.NAMES["hide"], hk.get("hide", ""))]
         self.vkeys.setText("<table cellspacing=6>" + "".join(f"<tr><td>{n}</td><td dir=ltr><b>{s_}</b></td></tr>" for n, s_ in rows) + "</table>")
         self.vsize.setValue(v["font_size"]); self.vcolor.set(v["color"]); self.vopa.setValue(v["bg_opacity"]); self.vorig.setChecked(v["show_original"])
+        self.vlock.setChecked(bool(v.get("size_lock", True)))
         for w in widgets:
             w.blockSignals(False)
         self._layer_enable()
@@ -711,7 +715,10 @@ class ModelBox(QFrame):
         self.btn = QPushButton(icons.icon("download", "#1A1204"), "  تنزيل النموذج"); self.btn.setObjectName("Primary")
         self.btn.clicked.connect(self._download)
         self.rm = QPushButton("حذف"); self.rm.clicked.connect(self._remove)
-        h.addWidget(self.state, 1); h.addWidget(self.rm); h.addWidget(self.btn)
+        self.cancel_btn = QPushButton("إيقاف مؤقت"); self.cancel_btn.hide()
+        self.cancel_btn.clicked.connect(lambda: setattr(self, "_cancel", True))
+        self._cancel = False
+        h.addWidget(self.state, 1); h.addWidget(self.rm); h.addWidget(self.cancel_btn); h.addWidget(self.btn)
         v.addLayout(h)
         self.bar = QProgressBar(); self.bar.setRange(0, 1000); self.bar.setTextVisible(False); self.bar.hide()
         v.addWidget(self.bar)
@@ -742,12 +749,22 @@ class ModelBox(QFrame):
 
     def _download(self):
         mid = self.current()
+        size = self.models.size_of(mid) or self.models.CATALOG[mid]["approx_mb"] * 1_000_000
+        free = self.models.free_space()
+        ok = QMessageBox.question(self, "تنزيل نموذج",
+                                  f"سيُنزَّل «{self.models.CATALOG[mid]['name']}» مرة واحدة.\n"
+                                  f"الحجم: حوالي {size / 1e6:.0f} م.ب — المساحة المتاحة: {free / 1e9:.1f} جيجابايت.\n"
+                                  f"الترخيص: {self.models.CATALOG[mid].get('license', '')}\n\nهل تريد المتابعة؟")
+        if ok != QMessageBox.Yes:
+            return
         self.btn.setEnabled(False); self.bar.setValue(0); self.bar.show()
+        self._cancel = False; self.cancel_btn.show()
         self.state.setText("جارٍ التنزيل…")
 
         def run():
             try:
-                self.models.download(mid, progress=lambda d, t: self.progressed.emit(d, t))
+                self.models.download(mid, progress=lambda d, t: self.progressed.emit(d, t),
+                                     cancel=lambda: self._cancel)
                 self.done.emit("")
             except Exception as e:
                 self.done.emit(str(e))
@@ -760,7 +777,7 @@ class ModelBox(QFrame):
             self.state.setText(f"جارٍ التنزيل… {d / 1e6:.0f} من {t / 1e6:.0f} م.ب")
 
     def _done(self, err):
-        self.btn.setEnabled(True); self.bar.hide()
+        self.btn.setEnabled(True); self.bar.hide(); self.cancel_btn.hide()
         self.refresh()
         if err:
             self.state.setText(f"<span style='color:{theme.WARN}'>لم يكتمل: {err}</span>")
@@ -787,13 +804,12 @@ class EnginesPage(Page):
         self.src.currentIndexChanged.connect(lambda _: self.save("lang.src", self.src.currentData(), "restart"))
         self.tgt.currentIndexChanged.connect(lambda _: self.save("lang.tgt", self.tgt.currentData(), "restart"))
         self.style = QComboBox()
-        for k, t in (("gaming", "فصحى الألعاب (طبيعية ومختصرة)"), ("formal", "فصحى رسمية"), ("saudi", "عامية سعودية — محرك Claude"),
-                     ("close", "قريبة من الأصل")):
+        for k, t in (("gaming", "فصحى الألعاب (طبيعية ومختصرة)"), ("formal", "فصحى رسمية"), ("close", "قريبة من الأصل")):
             self.style.addItem(t, k)
         self.style.currentIndexChanged.connect(lambda _: self.save("translate.style", self.style.currentData(), None))
         l.addWidget(row("لغة اللعبة", self.src, "«اكتشاف تلقائي» يعرف لغة النص بنفسه"))
         l.addWidget(row("ترجم إلى", self.tgt))
-        l.addWidget(row("أسلوب الترجمة", self.style, "الأساليب تؤثر بالكامل مع محرك Claude"))
+        l.addWidget(self.advanced(row("أسلوب الترجمة", self.style, "يؤثر على مسرد المصطلحات والذاكرة؛ النموذج نفسه يترجم بالفصحى")))
         self.ocr = QComboBox()
         for k, t in (("auto", "تلقائي (الأخف المتاح)"), ("windows", "Windows OCR — الأخف، يستخدم لغات ويندوز"), ("rapid", "RapidOCR — مدمج، قوي في الإنجليزية")):
             self.ocr.addItem(t, k)
@@ -805,66 +821,62 @@ class EnginesPage(Page):
         ll.addWidget(hint("نموذج ترجمة يعمل على جهازك: لا مفتاح ولا اشتراك، ونصوص اللعبة لا تخرج من الكمبيوتر. "
                           "كل ترجمة تُفحص قبل عرضها (الأرقام والأزرار والأسماء)، ولا تُعرض ترجمة غير سليمة."))
         e0 = s.data["engines"]
-        self.local_box = ModelBox(["opus-en-ar", "nllb-600m"], lambda: ctrl.settings.data["engines"].get("local_model", "opus-en-ar"),
+        self.local_box = ModelBox(["m2m100-418m", "opus-en-ar"], lambda: ctrl.settings.data["engines"].get("local_model", "m2m100-418m"),
                                   self._set_local_model, lambda _m: (self.ctrl.restart_if_running(), self._local_state()))
         ll.addWidget(self.local_box)
         self.local_dev = QComboBox()
-        self.local_dev.addItem("المعالج (CPU) — لا يزاحم اللعبة على كرت الشاشة", "cpu")
-        self.local_dev.addItem("كرت الشاشة إن وُجد (NVIDIA)، وإلا المعالج", "auto")
-        self.local_dev.setCurrentIndex(max(0, self.local_dev.findData(e0.get("local_device", "cpu"))))
+        self.local_dev.addItem("تلقائي — كرت NVIDIA إن وُجد، وإلا المعالج", "auto")
+        self.local_dev.addItem("كرت الشاشة فقط (يُظهر الخطأ إن تعذّر)", "gpu")
+        self.local_dev.addItem("المعالج فقط — لا يزاحم اللعبة على كرت الشاشة", "cpu")
+        self.local_dev.setCurrentIndex(max(0, self.local_dev.findData(e0.get("local_device", "auto"))))
         self.local_dev.currentIndexChanged.connect(lambda _: self._eng_restart("local_device", self.local_dev.currentData()))
-        ll.addWidget(self.advanced(row("يعمل على", self.local_dev)))
-        self.online_fb = QCheckBox(); self.online_fb.setChecked(bool(e0.get("online_fallback", False)))
-        self.online_fb.toggled.connect(lambda b: self._eng("online_fallback", bool(b)))
-        ll.addWidget(row("محرك احتياطي عبر الإنترنت", self.online_fb,
-                         "إذا تعذّرت الترجمة المحلية لسطر ما، يجرّب المحركات المفعّلة أدناه (مثل Google). مطفأ افتراضياً."))
+        ll.addWidget(row("المعالجة", self.local_dev))
         self.local_now = hint(""); ll.addWidget(self.local_now)
         self.v.addWidget(cl)
 
-        ca, la = card(); la.addWidget(title("الكلام المسموع — ترجمة الصوت", "spark"))
-        la.addWidget(hint("يسمع صوت الجهاز (اللعبة أو الفيديو) بدون ميكروفون، ويميّز الكلام عن الموسيقى والمؤثرات، ثم يكتبه "
-                          "ويترجمه على جهازك ويعرضه في «طبقة الكلام المسموع». يبدأ مع «ابدأ الترجمة»."))
-        a0 = s.data.get("audio", {})
-        self.audio_on = QCheckBox(); self.audio_on.setChecked(bool(a0.get("on")))
-        self.audio_on.toggled.connect(self._audio_on)
-        la.addWidget(row("ترجمة الكلام المسموع", self.audio_on))
-        self.audio_box = ModelBox(["whisper-base", "whisper-small"], lambda: ctrl.settings.data.get("audio", {}).get("model", "whisper-base"),
+        ca, la = card(); la.addWidget(title("نموذج تحويل الكلام إلى نص", "spark"))
+        la.addWidget(hint("يُستخدم في صفحة «ترجمة الكلام والدبلجة». يعمل على جهازك بعد تنزيله مرة واحدة. "
+                          "Large-v3-Turbo الأدق ويحتاج كرت شاشة؛ base الأخف للأجهزة المتوسطة."))
+        self.audio_box = ModelBox(["whisper-base", "whisper-small", "whisper-large-v3-turbo"],
+                                  lambda: ctrl.settings.data.get("audio", {}).get("model") or self._asr_default(),
                                   lambda m: self._audio("model", m), lambda _m: self._restart_audio())
         la.addWidget(self.audio_box)
-        la.addWidget(hint("ملاحظة: يسمع كل ما يخرج من سماعات الجهاز. اخفض صوت ديسكورد أو الموسيقى الخارجية أثناء اللعب "
-                          "حتى لا تُترجم. تظهر الترجمة بعد ثانية إلى ثانيتين من نهاية الجملة."))
         self.v.addWidget(ca)
 
-        c2, l2 = card(); l2.addWidget(title("محركات الترجمة — بالترتيب", "spark"))
-        l2.addWidget(hint("يجرّب البرنامج المحرك الأول، وإن تعطل أو انقطع ينتقل تلقائياً للذي بعده. فعّل المحركات التي تريدها ورتّبها بالأسهم."))
-        hl = QHBoxLayout()
-        self.list = QListWidget(); self.list.setMinimumHeight(170)
+        c2, l2 = card(); l2.addWidget(title("ترتيب المحركات", "spark"))
+        l2.addWidget(hint("المحرك المحلي أولاً. المحركات السحابية اختيارية واحتياطية فقط، ولا تعمل إلا بمفتاحك الرسمي أدناه. "
+                          "لا يُنتقل لمحرك آخر لمجرد البطء — فقط عند خطأ أو انقطاع أو رفض. يظهر مع كل ترجمة اسم المحرك الذي أنتجها."))
+        self.list = QListWidget(); self.list.setMinimumHeight(150)
         self.list.itemChanged.connect(self._save_engines)
-        hl.addWidget(self.list, 1)
-        bv = QVBoxLayout()
-        up = QPushButton(icons.icon("up", theme.GOLD2), ""); up.clicked.connect(lambda: self._move(-1))
-        dn = QPushButton(icons.icon("down", theme.GOLD2), ""); dn.clicked.connect(lambda: self._move(1))
-        bv.addWidget(up); bv.addWidget(dn); bv.addStretch(1); hl.addLayout(bv)
-        l2.addLayout(hl)
+        l2.addWidget(self.list)
         self.v.addWidget(c2)
 
-        c3, l3 = card(); l3.addWidget(title("مفاتيح المحركات الاحترافية", "keyboard"))
-        e = s.data["engines"]
-        self.ckey = QLineEdit(e["claude_key"]); self.ckey.setEchoMode(QLineEdit.Password); self.ckey.setPlaceholderText("sk-ant-…")
-        self.ckey.setLayoutDirection(Qt.LeftToRight); self.ckey.editingFinished.connect(lambda: self._eng("claude_key", self.ckey.text().strip()))
-        self.cmodel = QLineEdit(e["claude_model"]); self.cmodel.setLayoutDirection(Qt.LeftToRight)
-        self.cmodel.editingFinished.connect(lambda: self._eng("claude_model", self.cmodel.text().strip() or "claude-haiku-5-5"))
-        self.dkey = QLineEdit(e["deepl_key"]); self.dkey.setEchoMode(QLineEdit.Password); self.dkey.setLayoutDirection(Qt.LeftToRight)
-        self.dkey.editingFinished.connect(lambda: self._eng("deepl_key", self.dkey.text().strip()))
-        self.mail = QLineEdit(e["mymemory_email"]); self.mail.setLayoutDirection(Qt.LeftToRight); self.mail.setPlaceholderText("اختياري — يرفع الحد اليومي")
-        self.mail.editingFinished.connect(lambda: self._eng("mymemory_email", self.mail.text().strip()))
-        for w in (self.ckey, self.dkey, self.mail, self.cmodel):
-            w.setMinimumWidth(300)
-        l3.addWidget(row("مفتاح Claude API", self.ckey, "الأذكى في فهم السياق والحوارات. احصل عليه من console.anthropic.com — التكلفة على حسابك."))
-        l3.addWidget(self.advanced(row("نموذج Claude", self.cmodel)))
-        l3.addWidget(row("مفتاح DeepL", self.dkey, "المفاتيح المجانية تنتهي بـ :fx"))
-        l3.addWidget(self.advanced(row("بريد MyMemory", self.mail)))
-        l3.addWidget(hint("تُحفظ المفاتيح في ملف إعداداتك على جهازك فقط."))
+        c3, l3 = card(); l3.addWidget(title("المحركات السحابية الرسمية (اختيارية)", "keyboard"))
+        from .. import secrets_store
+        self.secrets = secrets_store
+        enc = "مشفّرة لحساب ويندوز هذا (DPAPI)" if secrets_store.IS_WIN else "غير مشفّرة على هذا النظام (ليس ويندوز)"
+        l3.addWidget(hint(f"لا يحتاجها البرنامج ليعمل. عند استخدامها يُرسل نص اللعبة إلى تلك الشركة، والتكلفة على حسابك. "
+                          f"المفاتيح {enc}، ولا تظهر في السجل، ولا تُضمَّن في البرنامج."))
+        self.key_edits: dict[str, QLineEdit] = {}
+
+        def key(field, label, placeholder="", secret=True, tip=""):
+            w = QLineEdit(); w.setLayoutDirection(Qt.LeftToRight); w.setMinimumWidth(300)
+            if secret:
+                w.setEchoMode(QLineEdit.Password)
+            w.setPlaceholderText(placeholder)
+            w.editingFinished.connect(lambda f=field, ww=w, sc=secret: self._save_key(f, ww, sc))
+            self.key_edits[field] = w
+            l3.addWidget(row(label, w, tip))
+        key("microsoft_key", "Microsoft Translator — المفتاح", "Azure Translator key",
+            tip="من بوابة Azure (مورد Translator). الطبقة المجانية F0 تكفي للاستخدام الشخصي.")
+        key("microsoft_region", "Microsoft — المنطقة", "مثل: westeurope", secret=False)
+        key("gcloud_key", "Google Cloud Translation — المفتاح", "API key", tip="من Google Cloud Console (Cloud Translation API).")
+        key("amazon_access", "Amazon Translate — Access key", "AKIA…")
+        key("amazon_secret", "Amazon Translate — Secret key", "")
+        key("amazon_region", "Amazon — المنطقة", "us-east-1", secret=False)
+        key("libre_url", "LibreTranslate — عنوان خادمك", "https://translate.example.com", secret=False,
+            tip="خادم LibreTranslate تستضيفه أنت أو خدمة تثق بها.")
+        key("libre_key", "LibreTranslate — المفتاح (إن وُجد)", "")
         self.v.addWidget(c3)
 
         c4, l4 = card(); l4.addWidget(title("اختبار المحركات على جهازك", "check"))
@@ -891,16 +903,45 @@ class EnginesPage(Page):
         for w in (self.src, self.tgt, self.style, self.ocr):
             w.blockSignals(False)
         self.list.blockSignals(True); self.list.clear()
-        for eid in e["order"]:
-            it = QListWidgetItem(ENGINE_INFO[eid]["name"]); it.setData(Qt.UserRole, eid)
+        from ..engines import ORDER
+        for n, eid in enumerate(ORDER, 1):
+            it = QListWidgetItem(f"{n}. {ENGINE_INFO[eid]['name']}"); it.setData(Qt.UserRole, eid)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if e["enabled"].get(eid) else Qt.Unchecked)
             self.list.addItem(it)
         self.list.blockSignals(False)
+        for f, w in self.key_edits.items():
+            w.blockSignals(True)
+            v = e.get(f, "")
+            if f in SECRET_FIELDS:
+                w.clear(); w.setPlaceholderText(self.secrets.masked(v) or w.placeholderText().split(" — ")[0])
+            else:
+                w.setText(v)
+            w.blockSignals(False)
         self.local_box.refresh(); self.audio_box.refresh(); self._local_state()
+
+    def _asr_default(self) -> str:
+        from .. import models
+        return models.DEFAULT_ASR.get(self.ctrl.settings.data.get("performance", {}).get("preset", "balanced"), "whisper-small")
+
+    def _save_key(self, field, w, secret):
+        val = w.text().strip()
+        if secret:
+            if not val:                       # empty box = keep the saved key (it is never shown)
+                return
+            self.ctrl.settings.set(f"engines.{field}", self.secrets.protect(val))
+            w.clear()
+        else:
+            self.ctrl.settings.set(f"engines.{field}", val)
+        eid = field.split("_")[0]
+        if eid in ENGINE_INFO:
+            self.ctrl.settings.set(f"engines.enabled.{eid}", True)
+        self.ctrl.engines_changed()
+        self.refresh()
 
     def _set_local_model(self, m):
         self.ctrl.settings.set("engines.local_model", m)
+        self.ctrl.settings.set("engines.local_model_chosen", True)
         from .. import local_mt
         local_mt.unload()
         self.ctrl.restart_if_running()
@@ -915,9 +956,10 @@ class EnginesPage(Page):
     def _local_state(self):
         from .. import local_mt, models
         e = self.ctrl.settings.data["engines"]
-        mid = e.get("local_model", "opus-en-ar")
+        mid = e.get("local_model", models.DEFAULT_MT)
         if not models.installed(mid):
-            self.local_now.setText("حتى تنزيل النموذج يُستخدم محرك Google المجاني عبر الإنترنت.")
+            self.local_now.setText(f"<span style='color:{theme.WARN}'>النموذج غير منزَّل بعد — لن تعمل الترجمة "
+                                   "حتى تنزّله (أو تضيف محركاً سحابياً بمفتاحك).</span>")
             return
         st = local_mt.STATUS
         if st.get("loaded") and st.get("model") == mid:
@@ -932,36 +974,18 @@ class EnginesPage(Page):
     def _audio(self, key, val):
         self.ctrl.settings.set("audio", {**self.ctrl.settings.data.get("audio", {}), key: val})
 
-    def _audio_on(self, on):
-        self._audio("on", bool(on))
-        self._restart_audio()
-
     def _restart_audio(self):
         self.ctrl.stop_audio()
         if self.ctrl.running:
             self.ctrl.start_audio()
-
-    def _eng(self, key, val):
-        self.ctrl.settings.set(f"engines.{key}", val)
-        if key in ("claude_key", "deepl_key") and val:
-            eid = key.split("_")[0]
-            self.ctrl.settings.set(f"engines.enabled.{eid}", True)
-            self.refresh()
 
     def _save_engines(self, *_):
         order, enabled = [], {}
         for i in range(self.list.count()):
             it = self.list.item(i); eid = it.data(Qt.UserRole)
             order.append(eid); enabled[eid] = it.checkState() == Qt.Checked
-        self.ctrl.settings.set("engines.order", order)
         self.ctrl.settings.set("engines.enabled", enabled)
-
-    def _move(self, d):
-        r = self.list.currentRow()
-        if r < 0 or not (0 <= r + d < self.list.count()):
-            return
-        it = self.list.takeItem(r); self.list.insertItem(r + d, it); self.list.setCurrentRow(r + d)
-        self._save_engines()
+        self.ctrl.engines_changed()
 
     def _test(self):
         self.test_btn.setEnabled(False); self.test_out.setText("جارٍ الاختبار…")

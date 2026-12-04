@@ -29,8 +29,9 @@ STEPS = [
      "ثم عدّل الخط وحجمه ولونه والخلفية وشفافيتها وتأثير الظهور. الحوار والمهمة والخيارات تظهر في طبقات منفصلة، "
      "ولكل طبقة مكانها، وتقدر تسحبها بالماوس. احفظ شكلك قالباً خاصاً وشاركه.", ("افتح صفحة المظهر", "look")),
     ("اختر محرك الترجمة واللغة",
-     "يعمل البرنامج مجاناً مع Google وMyMemory، ويمكنك إضافة Claude (الأذكى في فهم السياق) أو DeepL بمفتاحك. "
-     "إن تعطل محرك ينتقل البرنامج تلقائياً للذي بعده.", ("اختبر المحركات", "engines")),
+     "يترجم البرنامج على جهازك مجاناً وبدون إنترنت بعد تنزيل نموذج الترجمة مرة واحدة. "
+     "يمكنك اختيارياً إضافة محرك سحابي رسمي بمفتاحك (Microsoft أو Google Cloud أو Amazon أو LibreTranslate) "
+     "يُستخدم فقط إذا تعذّرت الترجمة المحلية.", ("اختبر المحركات", "engines")),
     ("الشاشة أو الواقع الافتراضي",
      "زر واضح في صفحة «التشغيل» يبدّل بين عرض الترجمة على الشاشة، وعرضها كلوحة داخل نظارة VR عبر SteamVR. "
      "لكل وضع إعداداته المستقلة. داخل النظارة: Ctrl+Shift+الأسهم للتحريك، PgUp/PgDn للتقريب والإبعاد، "
@@ -163,7 +164,7 @@ class Illustration(QWidget):
         p.drawText(R.adjusted(16, 12, -16, -12), Qt.AlignTop | Qt.AlignLeft | Qt.AlignAbsolute, f"قالب: {styles.TEMPLATES[ids[i]]['name']}")
 
     def _s5(self, p, R, t):
-        names = ["Google", "MyMemory", "Claude", "DeepL"]
+        names = ["محلي", "Microsoft", "Google Cloud", "Amazon"]
         n = len(names); w = R.width() / (n + 1)
         fail = int(t / 2.4) % 2 == 1
         pos = (t % 2.4) / 2.4 * (2 if fail else 1)
@@ -179,7 +180,7 @@ class Illustration(QWidget):
         x = R.right() - w * 0.25 - pos * w
         p.setBrush(QColor(theme.GOLD2)); p.setPen(Qt.NoPen); p.drawEllipse(QPointF(x, R.center().y() + 48), 6, 6)
         p.setPen(QColor(theme.MUTED)); p.drawText(R.adjusted(0, 0, 0, -30), Qt.AlignHCenter | Qt.AlignBottom,
-                                                  "تعطل المحرك؟ ينتقل للتالي تلقائياً" if fail else "يبدأ بالمحرك الأول في قائمتك")
+                                                  "تعذّر المحلي؟ يُجرَّب السحابي إن أضفت مفتاحه" if fail else "المحرك المحلي أولاً، على جهازك")
 
     def _s6(self, p, R, t):
         vr = int(t / 2) % 2 == 1
