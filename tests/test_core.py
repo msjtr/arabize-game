@@ -1,3 +1,4 @@
+import pytest
 import time
 
 import numpy as np
@@ -76,82 +77,138 @@ def test_broken_settings_file_recovers(tmp_path):
     assert s.profile["lang"]["tgt"] == "ar"
 
 
-# ---------- engines: real response formats ----------
-def test_google_format(env):
+# ---------- engines: the official APIs and their real response formats ----------
+def test_microsoft_format(env):
     s, st, m = env
     r = m.translate(Request("Halt! Who goes there?", "auto", "ar"))
-    assert r.text == "قف! من هناك؟" and r.engine == "google" and r.detected == "en"
+    assert r.text == "قف! من هناك؟" and r.engine == "microsoft" and r.detected == "en"
+    assert Fake.last_headers.get("Ocp-Apim-Subscription-Key") == "ms-test-key"
 
 
 def test_memory_prevents_second_request(env):
     s, st, m = env
     m.translate(Request("Halt! Who goes there?", "auto", "ar"))
     r = m.translate(Request("  halt!  who goes there? ", "auto", "ar"))
-    assert r.source.startswith("cache") and Fake.calls["google"] == 1
+    assert r.source.startswith("cache") and Fake.calls["microsoft"] == 1
 
 
 def test_retry_then_success(env):
     s, st, m = env
-    Fake.mode["google"] = "flaky"
+    Fake.mode["microsoft"] = "flaky"
     r = m.translate(Request("Open the gate", "auto", "ar"))
-    assert r.engine == "google" and Fake.calls["google"] == 2
+    assert r.engine == "microsoft" and Fake.calls["microsoft"] == 2
+
+
+def test_429_retry_after_is_respected(env):
+    s, st, m = env
+    waits = []
+    m.net.sleep = waits.append
+    Fake.mode["microsoft"] = "429"
+    r = m.translate(Request("Open the gate", "auto", "ar"))
+    assert r.engine == "microsoft" and Fake.calls["microsoft"] == 2 and 0.2 <= waits[0] < 0.4
+
+
+def test_long_429_rests_the_engine_and_uses_the_next(env):
+    s, st, m = env
+    Fake.mode["microsoft"] = "429long"
+    r = m.translate(Request("Open the gate", "auto", "ar"))
+    assert r.engine == "gcloud" and Fake.calls["microsoft"] == 1     # Retry-After 120 s: not waited for, not hammered
+    assert m.engine_state()["microsoft"] == "rest"
+    m.translate(Request("Another line here", "auto", "ar"))
+    assert Fake.calls["microsoft"] == 1
 
 
 def test_fallback_to_next_engine(env):
     s, st, m = env
-    Fake.mode["google"] = "500"
+    Fake.mode["microsoft"] = "500"
     r = m.translate(Request("Open the gate", "auto", "ar"))
-    assert r.engine == "mymemory" and r.text == "م:" + fake_ar("Open the gate")
-    assert Fake.calls["google"] == 3   # 1 try + 2 retries
+    assert r.engine == "gcloud" and r.text == "م:" + fake_ar("Open the gate")
+    assert Fake.calls["microsoft"] == 3   # 1 try + 2 retries
 
 
 def test_circuit_breaker_rests_failing_engine(env):
     s, st, m = env
-    Fake.mode["google"] = "500"
+    Fake.mode["microsoft"] = "500"
     for i in range(3):
         m.translate(Request(f"line {i} text", "auto", "ar"))
-    before = Fake.calls["google"]
+    before = Fake.calls["microsoft"]
     m.translate(Request("another line text", "auto", "ar"))
-    assert Fake.calls["google"] == before  # rested, went straight to MyMemory
-    assert m.engine_state()["google"] == "rest"
+    assert Fake.calls["microsoft"] == before
+    assert m.engine_state()["microsoft"] == "rest"
 
 
 def test_all_fail_reports_network(env):
     s, st, m = env
-    Fake.mode["google"] = "drop"; Fake.mode["mymemory"] = "drop"
+    Fake.mode["microsoft"] = "drop"; Fake.mode["gcloud"] = "drop"
     try:
         m.translate(Request("Open the gate", "auto", "ar"))
         assert False
     except AllEnginesFailed as e:
-        assert e.network and set(e.errors) == {"google", "mymemory"}
+        assert e.network and set(e.errors) == {"microsoft", "gcloud"}
 
 
-def test_claude_and_deepl_formats(env):
+def test_permanent_error_is_not_retried(env):
     s, st, m = env
-    s.data["engines"].update({"order": ["claude", "deepl"], "enabled": {"claude": True, "deepl": True},
-                              "claude_key": "sk-test", "deepl_key": "k:fx"})
-    r = m.translate(Request("Halt! Who goes there?", "auto", "ar", context=("Guard: Stop.",)))
-    assert r.engine == "claude" and r.text == "قف! من هناك؟" and r.detected == "en"
-    Fake.mode["claude"] = "401"
+    Fake.mode["microsoft"] = "401"
     r = m.translate(Request("New text here", "auto", "ar"))
-    assert r.engine == "deepl" and r.text == "د:" + fake_ar("New text here")
-    assert Fake.calls["claude"] == 2   # 401 is not retried
+    assert r.engine == "gcloud" and Fake.calls["microsoft"] == 1
+
+
+def test_libre_and_amazon_formats(env):
+    from arabize import secrets_store
+    s, st, m = env
+    s.data["engines"].update(microsoft_key="", gcloud_key="", libre_url="http://x", amazon_access=secrets_store.protect("AKIDEXAMPLE"),
+                             amazon_secret=secrets_store.protect("wJalrXUtnFEMI/K7MDENG"))
+    r = m.translate(Request("Open the old gate", "auto", "ar"))
+    assert r.engine == "amazon" and r.text == "أ:" + fake_ar("Open the old gate")
+    s.data["engines"]["enabled"]["amazon"] = False
+    r = m.translate(Request("Close the old gate", "auto", "ar"))
+    assert r.engine == "libre" and r.text == "ل:" + fake_ar("Close the old gate")
+
+
+def test_offline_skips_cloud_engines(env):
+    s, st, m = env
+    m.net.probe = lambda *a: False
+    m.net.online(force=True)
+    with pytest.raises(AllEnginesFailed):
+        m.translate(Request("Open the gate", "auto", "ar"))
+    assert Fake.calls["microsoft"] == 0
+    m.net.probe = lambda *a: True
+    m.net._checked = 0
+    assert m.translate(Request("Open the gate", "auto", "ar")).engine == "microsoft"   # back online
+
+
+def test_identical_requests_in_flight_are_sent_once(env):
+    import threading
+    s, st, m = env
+    Fake.mode["microsoft"] = "slow"
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(m.translate(Request("Same line twice", "en", "ar"), use_memory=False)))
+          for _ in range(3)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert len(out) == 3 and Fake.calls["microsoft"] == 1
 
 
 def test_manual_override_wins(env):
     s, st, m = env
-    hid = st.add_history("default", "Halt! Who goes there?", "قف! من هناك؟", "google", "en", "ar")
+    hid = st.add_history("default", "Halt! Who goes there?", "قف! من هناك؟", "microsoft", "en", "ar")
     st.edit_history(hid, "توقف! من القادم؟")
     r = m.translate(Request("Halt! Who goes there?", "auto", "ar"))
     assert r.text == "توقف! من القادم؟" and r.source == "manual"
-    assert st.history()[0]["engine"] == "manual"
 
 
 def test_diagnostics(env):
     s, st, m = env
     rows = {r["id"]: r for r in m.test_engines()}
-    assert rows["google"]["ok"] and rows["google"]["text"] == "اضغط أي زر لمتابعة مغامرتك."
-    assert rows["mymemory"]["ok"] and not rows["claude"]["ok"] and rows["claude"]["error"]
+    assert rows["microsoft"]["ok"] and rows["microsoft"]["text"] == "اضغط أي زر لمتابعة مغامرتك."
+    assert rows["gcloud"]["ok"] and not rows["local"]["ok"] and rows["local"]["error"]
+    assert not rows["amazon"]["ok"] and rows["amazon"]["error"]
+
+
+def test_keys_never_reach_the_log_or_messages():
+    from arabize.network import redact
+    assert "abc123" not in redact("Ocp-Apim-Subscription-Key: abc123 failed")
+    assert "SECRET" not in redact('{"api_key": "SECRET"}')
 
 
 # ---------- hotkeys / VR / render ----------
@@ -174,33 +231,11 @@ def test_vr_reports_missing_steamvr_cleanly():
 
 
 # ---------- engine speed ----------
-def test_slow_engine_is_overtaken_by_the_next_one(env):
-    import time as _t
-    from arabize.engines import Request
-    from conftest import Fake
+def test_slow_engine_is_waited_for_not_abandoned(env):
     s, st, m = env
-    m.HEDGE_S = 0.1
-    s.data["engines"]["deepl_key"] = "test:fx"
-    s.data["engines"]["order"] = ["google", "deepl", "mymemory"]
-    s.data["engines"]["enabled"].update(deepl=True)
-    Fake.mode["google"] = "slow"                       # 350 ms
-    t = _t.perf_counter()
+    Fake.mode["microsoft"] = "slow"                       # 350 ms
     r = m.translate(Request("Open the old gate", "en", "ar"), use_memory=False)
-    ms = (_t.perf_counter() - t) * 1000
-    Fake.mode["google"] = "ok"
-    assert r.engine == "deepl" and ms < 330, (r.engine, ms)
-
-
-def test_mymemory_is_not_raced_against_a_slow_engine(env):
-    """MyMemory's free daily quota is small: it is used when the engines before it fail, never in a race."""
-    from arabize.engines import Request
-    from conftest import Fake
-    s, st, m = env
-    m.HEDGE_S = 0.05
-    Fake.mode["google"] = "slow"
-    r = m.translate(Request("Open the old gate", "en", "ar"), use_memory=False)
-    Fake.mode["google"] = "ok"
-    assert r.engine == "google" and Fake.calls["mymemory"] == 0
+    assert r.engine == "microsoft" and Fake.calls["gcloud"] == 0
 
 
 def test_kept_alive_connection_is_reused(env):

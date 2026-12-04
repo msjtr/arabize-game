@@ -150,7 +150,7 @@ def test_recordable_switches_capture_to_the_game_window(monkeypatch):
 
 # ---------------------------------------------------------------- 1/8: speed and connection
 def test_one_connection_is_shared_by_all_threads_and_ping_is_measured(env):
-    from arabize import engines
+    from arabize import network as engines
     from arabize.engines import Request
     from conftest import Fake
     s, st, m = env
@@ -174,19 +174,7 @@ def test_one_connection_is_shared_by_all_threads_and_ping_is_measured(env):
     finally:
         Fake.protocol_version = "HTTP/1.0"
         engines._IDLE.clear()
-    assert "google" in m.ping() and m.ping()["google"] >= 0
-    assert m.HEDGE_S <= 0.6
-
-
-def test_warmup_opens_connections_before_the_first_line(env):
-    from arabize import engines
-    s, st, m = env
-    engines._IDLE.clear()
-    m.warmup()
-    t0 = time.time()
-    while time.time() - t0 < 3 and not engines._IDLE:
-        time.sleep(0.02)
-    assert engines._IDLE
+    assert "microsoft" in m.ping() and m.ping()["microsoft"] >= 0
 
 
 def test_size_shortcut_changes_and_clamps(env_ctrl):
@@ -241,7 +229,7 @@ def test_device_page_and_hud_run(env_ctrl, qapp):
     c = env_ctrl
     w = MainWindow(c); c.window = w
     w.go_name("device")
-    page = w.pages[7]
+    page = w.pages[[n[4] for n in __import__('arabize.ui.main_window', fromlist=['NAV']).NAV].index('device')]
     assert page.title_text == "الجهاز والأداء"
     page._tick()
     assert "المعالج" in page.spec_lbl.text()

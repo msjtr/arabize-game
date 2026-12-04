@@ -169,18 +169,18 @@ def test_each_line_has_its_own_memory(env):
     s, st, m = env
     from arabize.engines import Request  # noqa: F401
     res = m.translate_lines(["Open the gate", "Follow me"], "en", "ar")
-    assert [r.engine for r in res] == ["google", "google"]
-    n = Fake.calls["google"]
+    assert [r.engine for r in res] == ["microsoft", "microsoft"]
+    n = Fake.calls["microsoft"]
     res = m.translate_lines(["Follow me", "The tower is close"], "en", "ar")
     assert res[0].source.startswith("cache") and res[1].source == "engine"
-    assert Fake.calls["google"] == n + 1                  # only the new line went out
+    assert Fake.calls["microsoft"] == n + 1                  # only the new line went out
 
 
 def test_english_echo_is_never_shown_as_a_translation(env, monkeypatch):
-    from arabize.engines import GoogleFree, Manager
+    from arabize.engines import MicrosoftTranslator
     s, st, m = env
-    monkeypatch.setattr(GoogleFree, "translate", lambda self, r: (r.text, "en"))
-    s.data["engines"]["enabled"]["mymemory"] = False
+    monkeypatch.setattr(MicrosoftTranslator, "translate", lambda self, r: (r.text, "en"))
+    s.data["engines"]["enabled"]["gcloud"] = False
     res = m.translate_lines(["Where did you hide the key, old man?"], "en", "ar")
     assert res == [None]
 
@@ -194,14 +194,15 @@ def test_buttons_and_numbers_survive_translation(env):
 def test_local_engine_alone_once_installed(env, monkeypatch):
     from arabize import local_mt, models
     s, st, m = env
-    assert "local" not in [e.id for e in m._engines()]    # not downloaded yet: online engines keep working
+    assert "local" not in [e.id for e in m._engines()]    # not downloaded yet: the optional cloud engines step in
     monkeypatch.setattr(models, "installed", lambda mid: True)
+    monkeypatch.setattr(models, "fingerprint", lambda mid: "abc")
     monkeypatch.setattr(local_mt.LocalEngine, "translate", lambda self, r: ("\n".join(fake_ar(x) for x in r.text.split("\n")), None))
-    assert [e.id for e in m._engines()] == ["local"]
+    assert [e.id for e in m._engines()] == ["local", "microsoft", "gcloud"]     # the fixed order
     res = m.translate_lines(["Open the old gate", "Follow me"], "en", "ar")
-    assert all(r.engine == "local" for r in res) and Fake.calls["google"] == 0
-    s.data["engines"]["online_fallback"] = True
-    assert [e.id for e in m._engines()][:2] == ["local", "google"]
+    assert all(r.engine == "local" and r.local for r in res) and Fake.calls["microsoft"] == 0
+    s.data["engines"].update(microsoft_key="", gcloud_key="")
+    assert [e.id for e in m._engines()] == ["local"]      # no key, no cloud engine: the program still works
 
 
 def test_quality_check_and_language_guess():
@@ -213,13 +214,14 @@ def test_quality_check_and_language_guess():
     assert detect("Où est la clé ? Je ne sais pas.") == "fr" and detect("Wo ist der Schlüssel?") == "de"
 
 
-def test_old_settings_get_the_local_engine_first(tmp_path):
+def test_old_settings_move_to_the_fixed_engine_order(tmp_path):
     from arabize.config import Settings
     p = tmp_path / "s.json"
-    p.write_text(json.dumps({"engines": {"order": ["google", "mymemory"], "enabled": {"google": True, "mymemory": True}}}))
+    p.write_text(json.dumps({"engines": {"order": ["google", "mymemory"], "enabled": {"google": True, "mymemory": True},
+                                         "claude_key": "sk-old"}}))
     s = Settings(p)
-    assert s.data["engines"]["order"][0] == "local" and s.data["engines"]["enabled"]["local"]
-    assert s.data["engines"]["online_fallback"] is False
+    assert s.data["engines"]["order"] == ["local", "microsoft", "gcloud", "amazon", "libre"]
+    assert "google" not in s.data["engines"]["enabled"] and "claude_key" not in s.data["engines"]
 
 
 # ------------------------------------------------------------------ speech

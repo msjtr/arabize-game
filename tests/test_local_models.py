@@ -57,33 +57,54 @@ def installed(tmp_path_factory):
 def _run(model_id, installed):
     from arabize import local_mt, quality
     from arabize.engines import Request
+    from arabize import engines
     local_mt.unload()
     e = local_mt.LocalEngine({"local_model": model_id, "local_device": "cpu"})
+    # the same path the app uses: placeholders protected, then checked
+    mgr_attempt = engines.Manager._attempt
     assert e.available()
     t = time.perf_counter(); e.warmup(); load_ms = (time.perf_counter() - t) * 1000
-    good, times = 0, []
+    good, times, samples = 0, [], []
     print(f"\n=== {model_id} (load {load_ms:.0f} ms, device {local_mt.STATUS['device']}) ===")
     for line in GAME_LINES:
         t = time.perf_counter()
-        out, _ = e.translate(Request(line, "en", "ar"))
+        try:
+            out, _ = mgr_attempt(None, e, Request(line, "en", "ar"), ())
+            bad = None
+        except engines.EngineError as ex:
+            out, bad = str(ex), str(ex)
         times.append((time.perf_counter() - t) * 1000)
-        bad = quality.check(line, out, "ar")
         good += bad is None
         print(f"{times[-1]:6.0f} ms  {'OK ' if bad is None else bad:>16}  {line}  ->  {out}")
+        samples.append({"src": line, "out": out, "check": bad or "ok"})
     t = time.perf_counter()
     out, _ = e.translate(Request("\n".join(GAME_LINES[:8]), "en", "ar"))
     batch_ms = (time.perf_counter() - t) * 1000
     assert len(out.split("\n")) == 8                 # a batch comes back line for line
-    print(f"median {sorted(times)[len(times) // 2]:.0f} ms per line, batch of 8: {batch_ms:.0f} ms, checks passed {good}/{len(GAME_LINES)}")
+    med = sorted(times)[len(times) // 2]
+    print(f"median {med:.0f} ms per line, batch of 8: {batch_ms:.0f} ms, checks passed {good}/{len(GAME_LINES)}")
+    BENCH[model_id] = {"passed": good, "of": len(GAME_LINES), "median_ms": round(med), "batch8_ms": round(batch_ms),
+                       "load_ms": round(load_ms), "samples": samples}
     return good
 
 
-def test_nllb_translates_game_text_to_arabic(installed):
-    assert _run("nllb-600m", installed) >= int(len(GAME_LINES) * 0.8)
+BENCH: dict = {}
+
+
+def test_m2m100_translates_game_text_to_arabic(installed):
+    assert _run("m2m100-418m", installed) >= int(len(GAME_LINES) * 0.6)
 
 
 def test_opus_translates_game_text_to_arabic(installed):
     assert _run("opus-en-ar", installed) >= int(len(GAME_LINES) * 0.6)
+
+
+def test_write_the_comparison():
+    """Both models on the same sentences, through the same checks: the result decides the recommended model."""
+    out = os.environ.get("ARABIZE_BENCH_OUT")
+    assert set(BENCH) == {"m2m100-418m", "opus-en-ar"}
+    if out:
+        Path(out).write_text(json.dumps(BENCH, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def test_manager_uses_the_local_engine_alone(installed, tmp_path):
@@ -92,12 +113,12 @@ def test_manager_uses_the_local_engine_alone(installed, tmp_path):
     from arabize.engines import Manager
     s = Settings(tmp_path / "s.json"); st = Store(tmp_path / "m.db")
     m = Manager(s, st)
-    assert [e.id for e in m._engines()] == ["local"]            # nothing goes online once the model is installed
+    assert [e.id for e in m._engines()] == ["local"]            # no cloud key: only the local engine
     res = m.translate_lines(["Open the gate.", "Follow me."], "en", "ar")
     assert all(r is not None and r.engine == "local" for r in res)
 
 
-@pytest.mark.parametrize("model_id", ["whisper-base", "whisper-small"])
+@pytest.mark.parametrize("model_id", ["whisper-base", "whisper-small", "whisper-large-v3-turbo"])
 def test_whisper_writes_down_speech(installed, model_id):
     wav = os.environ.get("ARABIZE_SPEECH_WAV")
     if not wav:

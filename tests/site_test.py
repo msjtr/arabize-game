@@ -1,7 +1,9 @@
-"""Browser test of the public site (site/index.html).
+"""Browser test of the public site (site/index.html), served over http like GitHub Pages.
 
-Translation services are simulated with their real response formats; the OCR library is served
-from local npm copies (NPM env var) because CDNs may be unreachable in CI sandboxes.
+1. Without a translation server in config.json the page says so and shows no translation.
+2. With one (the project's server contract: POST /translate, LibreTranslate format), text, screenshot and live
+   modes translate through it; when it is down, the page says so and shows no fake result.
+The OCR library is served from local npm copies (NPM env var) because CDNs may be unreachable in CI sandboxes.
 Run:  NPM=/path/to/node_modules python tests/site_test.py
 """
 import asyncio
@@ -19,26 +21,34 @@ from gameshots import choices_scene, dialogue_scene  # noqa: E402
 
 NPM = Path(os.environ.get("NPM", "/tmp/tnpm/node_modules"))
 AR = {"Press start to continue": "اضغط ابدأ للمتابعة", "Open the gate": "افتح البوابة"}
-state = {"google_fail": False, "google": 0, "mymemory": 0}
+state = {"server_fail": False, "server": 0, "configured": True}
+SERVER = "http://127.0.0.1:9/tr"           # never reached: requests to it are answered by fake_server below
 
 
-async def fake_google(route):
-    state["google"] += 1
-    if state["google_fail"]:
-        return await route.fulfill(status=503, body="busy")
-    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(route.request.url).query))
-    out = "\n".join(AR.get(x, "ع:" + x) if x else x for x in q["q"].split("\n"))
-    await route.fulfill(status=200, content_type="application/json",
-                        headers={"access-control-allow-origin": "*"},
-                        body=json.dumps([[[out, q["q"], None, None, 10]], None, "en"], ensure_ascii=False))
+async def fake_config(route):
+    cfg = {"translate_url": SERVER if state["configured"] else "", "service_name": "خادم الاختبار"}
+    await route.fulfill(status=200, content_type="application/json", body=json.dumps(cfg))
 
 
-async def fake_mm(route):
-    state["mymemory"] += 1
-    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(route.request.url).query))
+async def fake_server(route):
+    """The project's translation server (server/translate_proxy.py contract)."""
+    url = route.request.url
+    if url.endswith("/health"):
+        return await route.fulfill(status=503 if state["server_fail"] else 200, content_type="application/json",
+                                   body='{"ok":true}', headers={"access-control-allow-origin": "*"})
+    if route.request.method == "OPTIONS":
+        return await route.fulfill(status=204, headers={"access-control-allow-origin": "*",
+                                                        "access-control-allow-headers": "content-type",
+                                                        "access-control-allow-methods": "POST"})
+    state["server"] += 1
+    if state["server_fail"]:
+        return await route.fulfill(status=502, body='{"error":"upstream_error"}', headers={"access-control-allow-origin": "*"})
+    q = json.loads(route.request.post_data)["q"]
+    from conftest import fake_ar
+    out = "\n".join(AR.get(x, fake_ar(x)) if x else x for x in q.split("\n"))
     await route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"},
-                        body=json.dumps({"responseData": {"translatedText": "م:" + q["q"], "detectedLanguage": "en"},
-                                         "responseStatus": 200}, ensure_ascii=False))
+                        body=json.dumps({"translatedText": out, "detectedLanguage": {"language": "en"},
+                                         "engine": "LibreTranslate"}, ensure_ascii=False))
 
 
 async def local_cdn(route):
@@ -75,19 +85,54 @@ async def local_fonts(route):
     await route.fulfill(status=200, body=path.read_bytes(), content_type="font/ttf", headers={"access-control-allow-origin": "*"})
 
 
+def serve_site():
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT / "site")))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}/"
+
+
 async def main():
     import PIL.Image
+    base = serve_site()
     img, _ = dialogue_scene()
     PIL.Image.fromarray(img[:, :, ::-1]).save("/tmp/game_dialogue.png")
     img2, _ = choices_scene()
     PIL.Image.fromarray(img2[:, :, ::-1]).save("/tmp/game_choices.png")
     ok = True
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox", "--allow-file-access-from-files"])
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        # --- no server set up: the page says so, and no translation appears
+        state["configured"] = False
+        ctx = await b.new_context(viewport={"width": 1280, "height": 900})
+        await ctx.route("**/config.json", fake_config)
+        await ctx.route("**/fonts.googleapis.com/**", local_fonts)
+        await ctx.route("**/fonts.gstatic.com/**", local_fonts)
+        pg = await ctx.new_page()
+        await pg.add_init_script("sessionStorage.setItem('ag_intro','1')")
+        await pg.goto(base + "#tr")
+        await pg.wait_for_timeout(800)
+        chip = await pg.text_content("#engine")
+        await pg.click(".mode[data-m=text]")
+        await pg.fill("#input", "Open the gate")
+        await pg.click("#tbtn")
+        await pg.wait_for_selector("#modal.on", timeout=8000)
+        body = await pg.text_content("#modal")
+        out0 = await pg.input_value("#output")
+        print("not configured:", chip, "|", body[:80], "| output:", repr(out0))
+        ok &= "غير مهيأة" in chip and "غير مهيأة" in body and out0 == ""
+        await ctx.close()
+        state["configured"] = True
         for name, vp in (("mobile", (390, 844)), ("desktop", (1280, 900))):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]})
-            await ctx.route("**/translate.googleapis.com/**", fake_google)
-            await ctx.route("**/api.mymemory.translated.net/**", fake_mm)
+            await ctx.route("**/config.json", fake_config)
+            await ctx.route(SERVER + "/**", fake_server)
             await ctx.route("**/cdn.jsdelivr.net/**", local_cdn)
             await ctx.route("**/tessdata.projectnaptha.com/**", local_cdn)
             await ctx.route("**/fonts.googleapis.com/**", local_fonts)
@@ -96,10 +141,12 @@ async def main():
             errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             await pg.add_init_script("sessionStorage.setItem('ag_intro','1')")
-            await pg.goto((ROOT / "site/index.html").as_uri() + "#tr")
-            await pg.wait_for_timeout(600)
-            print(name, "engine chip:", await pg.text_content("#engine"))
-            # --- text mode, Google
+            await pg.goto(base + "#tr")
+            await pg.wait_for_timeout(800)
+            chip = await pg.text_content("#engine")
+            print(name, "engine chip:", chip)
+            ok &= "متصلة" in chip
+            # --- text mode, through the project's server
             await pg.click(".mode[data-m=text]")
             await pg.fill("#input", "Press start to continue\n\nOpen the gate")
             await pg.click("#tbtn")
@@ -107,15 +154,16 @@ async def main():
             out = await pg.input_value("#output")
             print(name, "text:", repr(out), "|", await pg.text_content("#status"))
             ok &= out == "اضغط ابدأ للمتابعة\n\nافتح البوابة"
-            # --- Google down -> MyMemory
-            state["google_fail"] = True
+            # --- the server fails: an error, never a made-up translation
+            state["server_fail"] = True
             await pg.fill("#input", "A brand new line of dialogue")
             await pg.click("#tbtn")
-            await pg.wait_for_function("!document.getElementById('tbtn').disabled", timeout=20000)
+            await pg.wait_for_selector("#modal.on", timeout=20000)
             out2 = await pg.input_value("#output")
-            print(name, "fallback:", repr(out2))
-            ok &= out2.startswith("م:")
-            state["google_fail"] = False
+            print(name, "server down:", repr(out2), "|", await pg.text_content("#status"))
+            ok &= out2 == ""
+            await pg.evaluate("document.querySelector('#modal.on') && document.querySelector('#modal.on button').click()")
+            state["server_fail"] = False
             # --- screenshot OCR in the browser
             await pg.click(".mode[data-m=shot]")
             await pg.set_input_files("#fileImg", "/tmp/game_dialogue.png")
@@ -129,7 +177,7 @@ async def main():
             layer = await pg.evaluate("[document.getElementById('lyQuest').classList.contains('on'), document.getElementById('lyQuest').textContent, document.getElementById('pInfo').textContent]")
             print(name, "quest layer:", layer)
             if name == "desktop":       # wide screens: quest in its own layer
-                ok &= layer[0] and "lighthouse" in layer[1].lower() and layer[2] == "1 / 1"
+                ok &= layer[0] and "المهمة" in layer[1] and layer[2] == "1 / 1"
             else:                       # phones: no room for side layers, everything plays as subtitles
                 ok &= not layer[0] and layer[2] == "1 / 2"
             await pg.evaluate("document.getElementById('cinema').scrollIntoView()")
@@ -156,9 +204,9 @@ async def main():
                 await pg.click("#lvScreen")
                 await pg.wait_for_function("document.querySelectorAll('#lvLast li').length>=1", timeout=120000)
                 first = await pg.evaluate("document.querySelector('#lvLast li').textContent")
-                g0 = state["google"]
+                g0 = state["server"]
                 await pg.wait_for_timeout(3000)   # same screen: nothing new should be translated
-                same_ok = await pg.evaluate("document.querySelectorAll('#lvLast li').length") == 1 and state["google"] == g0
+                same_ok = await pg.evaluate("document.querySelectorAll('#lvLast li').length") == 1 and state["server"] == g0
                 await pg.evaluate("window.__show(1)")
                 await pg.wait_for_function("document.querySelectorAll('#lvLast li').length>=2", timeout=120000)
                 second = await pg.evaluate("document.querySelector('#lvLast li').textContent")

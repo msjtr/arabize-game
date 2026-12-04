@@ -53,9 +53,9 @@ win = MainWindow(ctrl); ctrl.window = win
 win.resize(1280, 820); win.show(); pump(0.8)
 for i, page in enumerate(win.pages):
     win.go(i); pump(0.4); shot(f"page{i}", win)
-win.adv.setChecked(True); win.go(2); pump(0.4); shot("page2_adv", win)
-win.pages[2].t_vr.click(); pump(0.3); shot("page2_vr", win)
-win.go(3); win.pages[3]._test(); pump(4, lambda: "✓" in win.pages[3].test_out.text()); shot("page3_tested", win)
+win.adv.setChecked(True); win.go(3); pump(0.4); shot("page2_adv", win)
+win.pages[3].t_vr.click(); pump(0.3); shot("page2_vr", win)
+win.go(4); win.pages[4]._test(); pump(4, lambda: "✓" in win.pages[4].test_out.text()); shot("page3_tested", win)
 win.adv.setChecked(False)
 
 from arabize.ui.tutorial import Tutorial

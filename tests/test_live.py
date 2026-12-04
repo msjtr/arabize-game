@@ -63,9 +63,9 @@ def test_live_loop_reads_translates_dedupes_and_follows_changes(app, env):
     assert all(it["tr"] for it in r["items"])
 
     # same screen for 2 s -> no new translation requests
-    calls = Fake.calls["google"]
+    calls = Fake.calls["microsoft"]
     pump(app, 2.0)
-    assert len(results) == 1 and Fake.calls["google"] == calls
+    assert len(results) == 1 and Fake.calls["microsoft"] == calls
 
     # new dialogue choices appear -> translated once
     img2, exp = choices_scene(); show_game(game, img2)
@@ -149,7 +149,7 @@ def _seen_lines(results):
 def test_fast_lines_over_a_moving_scene_are_all_translated(app, env):
     """Dialogue lines that stay < 1 s each while the background keeps moving (the case that used to be skipped)."""
     s, st, m = env
-    Fake.mode["google"] = "slow"                 # 350 ms per request, like a real server
+    Fake.mode["microsoft"] = "slow"                 # 350 ms per request, like a real server
     s.update_profile("capture.interval_ms", 150)
     lines = ["The bridge is out.", "Take the north road.", "Hurry, they are coming!", "Hide behind the wagon.", "Now run to the gate!"]
     W, H = min(1600, _screen_size(app)[0]), min(900, _screen_size(app)[1])
@@ -173,7 +173,7 @@ def test_fast_lines_over_a_moving_scene_are_all_translated(app, env):
                     if want.rstrip(".!") in src and want not in first_tr:
                         first_tr[want] = time.time() - shown_at[want]
     lt.stop(); lt.wait(5000); game.close()
-    Fake.mode["google"] = "ok"
+    Fake.mode["microsoft"] = "ok"
     print("\nscreen-to-translation per line (s):", {k: round(v, 2) for k, v in first_tr.items()})
     print("ocr ms:", round(metrics[-1]["ocr_ms"]) if metrics else None, "| reads:", metrics[-1]["reads"] if metrics else None)
     assert set(first_tr) == set(lines), f"missed: {set(lines) - set(first_tr)}"
@@ -187,15 +187,16 @@ def test_typewriter_line_is_translated_in_full(app, env):
     game = QLabel(); game.setWindowFlags(Qt.FramelessWindowHint); game.setGeometry(0, 0, W, H)
     show_game(game, _frame("", 0, W, H)); game.show(); pump(app, 0.4)
     lt = LiveTranslator(s, st, m)
-    results = []
-    lt.result.connect(results.append)
+    results, statuses = [], []
+    lt.result.connect(results.append); lt.status.connect(lambda c, t: statuses.append((c, t)))
     lt.start(); pump(app, 1.2)
     for n in range(4, len(full) + 1, 3):          # letters appear one group at a time, ~25 letters per second
         show_game(game, _frame(full[:n], n, W, H)); pump(app, 0.12)
     show_game(game, _frame(full, 999, W, H))
-    assert pump(app, 15, lambda: results and any("before sunset" in it["src"] and it["tr"] for it in results[-1]["items"]))
+    assert pump(app, 15, lambda: results and any("before sunset" in it["src"] and it["tr"] for it in results[-1]["items"])), \
+        (statuses[-6:], [r["items"] for r in results[-2:]])
     final = [it for it in results[-1]["items"] if "sunset" in it["src"]][0]
-    print("\ntypewriter final:", final["src"], "->", final["tr"], "| google calls:", Fake.calls["google"])
+    print("\ntypewriter final:", final["src"], "->", final["tr"], "| google calls:", Fake.calls["microsoft"])
     from conftest import fake_ar
-    assert final["tr"].rstrip(".").endswith(fake_ar("before sunset")) and Fake.calls["google"] <= 8   # not one request per letter
+    assert final["tr"].rstrip(".").endswith(fake_ar("before sunset")) and Fake.calls["microsoft"] <= 8   # not one request per letter
     lt.stop(); lt.wait(5000); game.close()

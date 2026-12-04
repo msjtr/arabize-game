@@ -30,18 +30,22 @@ FAKE_AR = {"Press any button to continue your adventure.": "اضغط أي زر �
 
 
 class Fake(BaseHTTPRequestHandler):
-    """Mimics the real response formats of Google, MyMemory, Anthropic and DeepL."""
-    mode = {"google": "ok", "mymemory": "ok", "claude": "ok", "deepl": "ok"}
-    calls = {"google": 0, "mymemory": 0, "claude": 0, "deepl": 0}
+    """Mimics the real response formats of Microsoft Translator, Google Cloud Translation v2, LibreTranslate and
+    Amazon Translate."""
+    mode = {"microsoft": "ok", "gcloud": "ok", "libre": "ok", "amazon": "ok"}
+    calls = {"microsoft": 0, "gcloud": 0, "libre": 0, "amazon": 0}
+    last_headers: dict = {}
 
     def log_message(self, *a):
         pass
 
-    def _send(self, code, obj):
+    def _send(self, code, obj, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -53,6 +57,10 @@ class Fake(BaseHTTPRequestHandler):
             self._send(401, {"error": "bad key"}); return True
         if m == "flaky":
             Fake.mode[eng] = "ok"; self._send(503, {"error": "busy"}); return True
+        if m == "429":
+            Fake.mode[eng] = "ok"; self._send(429, {"error": "too many"}, {"Retry-After": "0.2"}); return True
+        if m == "429long":
+            self._send(429, {"error": "too many"}, {"Retry-After": "120"}); return True
         if m == "drop":
             self.connection.close(); return True
         if m == "slow":                     # a real server across the internet
@@ -60,38 +68,38 @@ class Fake(BaseHTTPRequestHandler):
             time.sleep(0.35)
         return False
 
-    def do_GET(self):
-        u = urllib.parse.urlparse(self.path)
-        q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path.startswith("/google"):
-            Fake.calls["google"] += 1
-            if self._fail("google"): return
-            t = "\n".join(FAKE_AR.get(x, "ع:" + fake_ar(x)) for x in q["q"].split("\n"))
-            self._send(200, [[[t, q["q"], None, None, 10]], None, "en", None, None, None, 1.0, [], [["en"], None, [1.0], ["en"]]])
-        elif u.path.startswith("/mymemory"):
-            Fake.calls["mymemory"] += 1
-            if self._fail("mymemory"): return
-            t = FAKE_AR.get(q["q"], "م:" + fake_ar(q["q"]))
-            self._send(200, {"responseData": {"translatedText": t, "match": 0.9, "detectedLanguage": "en"},
-                             "responseStatus": 200, "responseDetails": "", "matches": []})
+    @staticmethod
+    def _tr(prefix, t):
+        return FAKE_AR.get(t, prefix + fake_ar(t)) if t.strip() else t
 
     def do_POST(self):
         n = int(self.headers.get("content-length", 0))
         body = self.rfile.read(n)
-        if self.path.startswith("/claude"):
-            Fake.calls["claude"] += 1
-            if self._fail("claude"): return
-            assert self.headers.get("x-api-key") and self.headers.get("anthropic-version")
-            req = json.loads(body)
-            src = req["messages"][0]["content"].split("<source>\n")[1].split("\n</source>")[0]
-            self._send(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": req["model"],
-                             "content": [{"type": "text", "text": f"<lang>en</lang><translation>{FAKE_AR.get(src, 'ذ:' + fake_ar(src))}</translation>"}],
-                             "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 10}})
-        elif self.path.startswith("/deepl"):
-            Fake.calls["deepl"] += 1
-            if self._fail("deepl"): return
-            q = dict(urllib.parse.parse_qsl(body.decode()))
-            self._send(200, {"translations": [{"detected_source_language": "EN", "text": "د:" + fake_ar(q["text"])}]})
+        Fake.last_headers = dict(self.headers)
+        u = urllib.parse.urlparse(self.path)
+        eng = u.path.strip("/").split("/")[0]
+        if eng not in Fake.calls:
+            self._send(404, {}); return
+        Fake.calls[eng] += 1
+        if self._fail(eng):
+            return
+        req = json.loads(body or b"{}")
+        if eng == "microsoft":
+            assert self.headers.get("Ocp-Apim-Subscription-Key")
+            self._send(200, [{"detectedLanguage": {"language": "en", "score": 1.0},
+                              "translations": [{"text": self._tr("ع:", d["Text"]), "to": "ar"}]} for d in req])
+        elif eng == "gcloud":
+            assert self.headers.get("X-goog-api-key")
+            self._send(200, {"data": {"translations": [{"translatedText": self._tr("م:", q), "detectedSourceLanguage": "en"}
+                                                       for q in req["q"]]}})
+        elif eng == "libre":
+            q = req["q"]
+            out = [self._tr("ل:", x) for x in q] if isinstance(q, list) else self._tr("ل:", q)
+            self._send(200, {"translatedText": out, "detectedLanguage": {"language": "en", "confidence": 90}})
+        elif eng == "amazon":
+            assert self.headers.get("Authorization", "").startswith("AWS4-HMAC-SHA256 Credential=")
+            self._send(200, {"TranslatedText": self._tr("أ:", req["Text"]), "SourceLanguageCode": "en",
+                             "TargetLanguageCode": "ar"})
 
 
 @pytest.fixture(scope="session")
@@ -113,9 +121,15 @@ def env(tmp_path, fake_server):
         Fake.mode[k] = "ok"; Fake.calls[k] = 0
     s = Settings(tmp_path / "s.json")
     st = Store(tmp_path / "m.sqlite3")
-    s.data["engines"]["enabled"]["mymemory"] = True      # the engine tests use the whole chain
-    m = Manager(s, st, sleep=lambda x: None)
-    m.overrides_endpoint = {e: f"{fake_server}/{e}" for e in ("google", "mymemory", "claude", "deepl")}
+    from arabize import secrets_store
+    from arabize.network import Network
+    e = s.data["engines"]
+    e.update(microsoft_key=secrets_store.protect("ms-test-key"), gcloud_key=secrets_store.protect("g-test-key"),
+             amazon_access="", amazon_secret="", libre_url="")
+    net = Network(sleep=lambda x: None)
+    net.probe = lambda *a: True
+    m = Manager(s, st, sleep=lambda x: None, net=net)
+    m.overrides_endpoint = {e: f"{fake_server}/{e}" for e in ("microsoft", "gcloud", "libre", "amazon")}
     return s, st, m
 
 

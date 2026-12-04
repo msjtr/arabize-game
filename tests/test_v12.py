@@ -43,14 +43,14 @@ class Smart(Plain):
 
 def test_manager_uses_the_dictionary_with_plain_and_smart_engines(env_ctrl, monkeypatch):
     m = env_ctrl.manager
-    monkeypatch.setattr(Manager, "_engines", lambda self: [Plain({})])
+    monkeypatch.setattr(Manager, "_engines", lambda self, *a: [Plain({})])
     r = m.translate(Request("Mara draws the Iron Sword", "en", "ar", "gaming", (), GL))
     assert "مارا" in r.text and "السيف الحديدي" in r.text
     assert "Mara" not in Plain.seen[-1]                              # the engine never saw the name
     # the same sentence without a dictionary is a different memory entry
     r2 = m.translate(Request("Mara draws the Iron Sword", "en", "ar", "gaming"))
     assert "Mara" in r2.text
-    monkeypatch.setattr(Manager, "_engines", lambda self: [Smart({})])
+    monkeypatch.setattr(Manager, "_engines", lambda self, *a: [Smart({})])
     m.translate(Request("Lumen at dawn", "en", "ar", "gaming", (), GL))
     assert Smart.got[-1] == (("Lumen", "لومين"),)                   # only the terms that appear are sent
 
@@ -168,15 +168,15 @@ def test_error_log_and_report(tmp_path, monkeypatch):
 def test_settings_backup_round_trip_keeps_keys_private(env_ctrl, tmp_path):
     from arabize.config import Settings
     s = env_ctrl.settings
-    s.data["engines"]["claude_key"] = "sk-secret"
+    s.data["engines"]["microsoft_key"] = "sk-secret"
     s.add_profile("Elden Ring", "eldenring.exe") if hasattr(s, "add_profile") else env_ctrl.add_game("Elden Ring", "eldenring.exe")
     s.update_profile("glossary", [{"src": "Tarnished", "tr": "الملطّخ", "kind": "character"}])
     text = s.export_text()
     assert "sk-secret" not in text
     other = Settings(tmp_path / "other.json")
-    other.data["engines"]["claude_key"] = "sk-mine"
+    other.data["engines"]["microsoft_key"] = "sk-mine"
     n = other.import_text(text)
-    assert n >= 2 and other.data["engines"]["claude_key"] == "sk-mine"
+    assert n >= 2 and other.data["engines"]["microsoft_key"] == "sk-mine"
     assert any(g["src"] == "Tarnished" for p in other.data["profiles"].values() for g in p.get("glossary", []))
     with pytest.raises(ValueError):
         other.import_text(json.dumps({"kind": "templates"}))
