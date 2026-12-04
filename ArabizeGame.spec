@@ -1,9 +1,12 @@
+import os
 # -*- mode: python ; coding: utf-8 -*-
 # Build:  pyinstaller --noconfirm ArabizeGame.spec   ->  dist/ArabizeGame/ArabizeGame.exe
 import sys
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas = [("arabize/assets", "arabize/assets")]
+if os.path.isfile("arabize/update_key.txt"):          # public key for checking signed updates (written by the build)
+    datas.append(("arabize/update_key.txt", "arabize"))
 binaries, hidden = [], []
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 # 1.5: offline translation and speech (ctranslate2 runtime, sentencepiece, faster-whisper with its Silero VAD model,

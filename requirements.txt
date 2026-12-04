@@ -10,7 +10,7 @@ windows-capture>=2.0.1 ; sys_platform == "win32"
 numpy>=1.26
 pynput>=1.7.6
 psutil>=5.9
-# 1.5 offline translation (NLLB / Opus-MT on CTranslate2) and speech (faster-whisper, Silero VAD)
+# offline translation (M2M100-418M / Opus-MT on CTranslate2) and speech (faster-whisper, Silero VAD)
 ctranslate2>=4.5,<5
 sentencepiece>=0.2
 faster-whisper>=1.1,<2
@@ -25,3 +25,5 @@ winrt-Windows.Graphics.Imaging>=2.0 ; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=2.0 ; sys_platform == "win32"
 winrt-Windows.Foundation>=2.0 ; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=2.0 ; sys_platform == "win32"
+# Arabic dubbing with the voices that come with Windows (optional feature, off by default)
+winrt-Windows.Media.SpeechSynthesis>=2.0 ; sys_platform == "win32"
