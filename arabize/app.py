@@ -39,6 +39,8 @@ class Controller(QObject):
     engines_tested = Signal(list)
     game_changed = Signal(str)
     toast_signal = Signal(str, bool)
+    speech_stage = Signal(str, str, str)       # stage ("asr" | "translate" | "tts"), state, message
+    speech_changed = Signal(bool)              # listening on / off
 
     def __init__(self, settings: Settings | None = None, store: Store | None = None):
         super().__init__()
@@ -60,6 +62,9 @@ class Controller(QObject):
         self.last_items: list[dict] = []
         self.speech_items: list[dict] = []        # what was said out loud, shown in its own layer for a while
         self.audio = None
+        self.dubber = None                         # created only while dubbing is chosen and listening is on
+        self.stages: dict[str, tuple[str, str]] = {}
+        self.speech_stage.connect(lambda n, st, m: self.stages.__setitem__(n, (st, m)))
         self.speech_timer = QTimer(self, interval=300); self.speech_timer.timeout.connect(self._prune_speech)
         self.quitting = False
         self.window = None
@@ -73,6 +78,8 @@ class Controller(QObject):
         self.sensors = Sensors()
         self.fps = FpsMeter()
         self.hud = PerfHud(self._hud_source)
+        # free the translation model's memory when it was not used for a while (setting in the diagnostics page)
+        self.idle_timer = QTimer(self, interval=60_000); self.idle_timer.timeout.connect(self._free_idle); self.idle_timer.start()
         self.apply_display()
         if self.settings.get("hud.on"):
             QTimer.singleShot(1500, lambda: self.set_hud(True, quiet=True))
@@ -125,33 +132,98 @@ class Controller(QObject):
         a = AudioTranslator(self.settings, self.manager)
         a.line.connect(self._on_speech)
         a.status.connect(self._on_audio_status)
+        a.stage.connect(self.speech_stage)
         self.audio = a
         a.start()
         self.speech_timer.start()
+        self._sync_dubber()
+        self.speech_changed.emit(True)
 
     def stop_audio(self):
+        self._stop_dubber()
         if self.audio is not None:
             self.audio.stop(); self.audio.wait(4000)
             self.audio = None
+            self.speech_changed.emit(False)
         self.speech_timer.stop()
         self.speech_items = []
+
+    def set_audio_on(self, on: bool):
+        """Listening to the game's speech starts and stops on its own, with or without screen translation."""
+        self.settings.set("audio.on", bool(on))
+        if on:
+            self.start_audio()
+        else:
+            self.stop_audio()
+            for n in ("asr", "translate", "tts"):
+                self.speech_stage.emit(n, "off", "متوقف")
+
+    def speech_output(self) -> str:
+        o = self.settings.data.get("audio", {}).get("output", "subtitles")
+        return o if o in ("subtitles", "dubbing", "both") else "subtitles"
+
+    def set_speech_output(self, mode: str):
+        """Subtitles / Arabic dubbing / both — switched while it runs, without restarting the listening."""
+        self.settings.set("audio.output", mode)
+        if mode == "dubbing":
+            self.speech_items = []
+            self._show(self.last_items) if self.last_items else self.overlay.clear()
+        self._sync_dubber()
+
+    def _sync_dubber(self):
+        want = self.audio is not None and self.speech_output() in ("dubbing", "both")
+        if want and self.dubber is None:
+            from . import tts
+            d = self.settings.data.get("dubbing", {})
+            try:
+                voice = tts.WindowsVoice(d.get("voice", ""), float(d.get("rate", 1.0)))
+                out = tts.SoundOut(d.get("out_device", ""))
+            except Exception as e:
+                self.speech_stage.emit("tts", "error", str(e))
+                return
+            self.dubber = tts.Dubber(voice.synth, out, lambda: self.settings.data.get("dubbing", {}),
+                                     lambda st, m: self.speech_stage.emit("tts", st, m))
+            self.dubber.voice_name = voice.name
+            self.dubber.out_dev = out
+        elif not want:
+            self._stop_dubber()
+
+    def _stop_dubber(self):
+        if self.dubber is not None:
+            d, self.dubber = self.dubber, None
+            d.stop()
+            try:
+                d.out_dev.close()
+            except Exception:
+                pass
+            self.speech_stage.emit("tts", "off", "الدبلجة متوقفة")
+
+    def restart_dubber(self):
+        """The voice, speed or output device changed: they are fixed when the voice is created."""
+        self._stop_dubber(); self._sync_dubber()
 
     def _on_audio_status(self, code, msg):
         if code == "error":
             self.toast(msg, err=True)
             self.audio = None
+            self._stop_dubber()
+            self.speech_changed.emit(False)
         elif code == "running":
             self.toast("ترجمة الكلام المسموع تعمل — " + msg)
 
     def _on_speech(self, item: dict):
         from .pipeline import hold_seconds
         from .textproc import similarity
+        if self.dubber is not None:
+            from .tts import Line
+            self.dubber.submit(Line(item["tr"], item.get("heard_at", time.monotonic()), item.get("ms", {})))
         # already on screen as subtitles of the game itself: show it once, not twice
         if any(similarity(item["src"], it.get("src", "")) >= 0.75 for it in self.last_items):
             return
-        item["until"] = time.monotonic() + hold_seconds(item["tr"]) + 1.0
-        self.speech_items = (self.speech_items + [item])[-2:]
-        self._show(self.last_items)
+        if self.speech_output() in ("subtitles", "both"):
+            item["until"] = time.monotonic() + hold_seconds(item["tr"]) + 1.0
+            self.speech_items = (self.speech_items + [item])[-2:]
+            self._show(self.last_items)
         hid = None
         try:
             hid = self.store.add_history(self.prof["name"], item["src"], item["tr"], item.get("engine", ""),
@@ -604,6 +676,11 @@ class Controller(QObject):
         self.profile_changed.emit()
 
     # ------------------------------------------------------------------ engines
+    def engines_changed(self):
+        """A key, address or engine switch changed: forget the rest periods so the change is tried at once."""
+        with self.manager._lock:
+            self.manager._fails.clear(); self.manager._rest_until.clear()
+
     def test_engines(self):
         def run():
             rows = self.manager.test_engines(tgt=self.prof["lang"]["tgt"])
@@ -715,7 +792,24 @@ class Controller(QObject):
         if self.window:
             self.window.go_name(name)
             if name == "engines":
-                self.window.pages[3]._test()
+                self.window.pages[self.window.stack.currentIndex()]._test()
+
+    def _free_idle(self):
+        from . import diagnostics
+        try:
+            if diagnostics.free_idle(self.settings):
+                from .logs import log
+                log.info("translation model unloaded after idle time")
+        except Exception:
+            pass
+
+    def update_notice(self):
+        """After an update (or a rollback), say what happened once."""
+        from . import updater
+        last = updater.last_result()
+        if last:
+            self.toast(last.get("message", ""), err=last.get("state") != "updated")
+            updater.clear_last_result()
 
     def quit(self):
         self.quitting = True

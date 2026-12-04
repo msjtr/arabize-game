@@ -26,6 +26,23 @@ def log_file() -> Path:
     return log_dir() / "arabize.log"
 
 
+class RedactKeys(logging.Filter):
+    """No API key ever reaches the log file, whatever message carries it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        from .network import redact
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        record.msg, record.args = redact(msg), ()
+        if record.exc_info and record.exc_info[1] is not None:
+            import traceback
+            record.exc_text = redact("".join(traceback.format_exception(*record.exc_info)))
+            record.exc_info = None
+        return True
+
+
 def setup() -> Path:
     """Start logging (idempotent): 1 MB per file, 3 old files kept. Also records crashes on any thread."""
     global _ready
@@ -34,6 +51,7 @@ def setup() -> Path:
         return path
     h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
     h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    h.addFilter(RedactKeys())
     log.addHandler(h)
     log.setLevel(logging.INFO)
     log.info("start %s | Python %s | %s %s", APP_VERSION, platform.python_version(), platform.system(), platform.version())

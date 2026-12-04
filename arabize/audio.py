@@ -3,7 +3,10 @@
 - Sound: the Windows output device itself (WASAPI loopback), so anything that plays is heard, without a microphone.
 - Speech detection: Silero VAD (bundled with faster-whisper) separates speech from music and effects; a sentence is
   sent once the speaker pauses, or every MAX_SPEECH_S during long speech.
-- Speech to text: faster-whisper (Whisper on CTranslate2), int8 on the processor, model downloaded once.
+- Speech to text: faster-whisper (Whisper on CTranslate2), model downloaded once; Large-v3-Turbo for strong PCs,
+  small/base for lighter ones. Processing "auto" uses an NVIDIA card when there is one, else the processor.
+- Nothing is recorded or kept: samples live in memory only until the sentence is written down.
+- If speech recognition fails, text translation from the screen (OCR) keeps working: the two never share a thread.
 - Lines Whisper is unsure of (music, noise) are dropped, never shown as words nobody said.
 """
 from __future__ import annotations
@@ -98,15 +101,35 @@ def clean_transcript(segments) -> str:
     return " ".join(out).strip()
 
 
+def _cuda_count() -> int:
+    try:
+        import ctranslate2  # type: ignore
+        return ctranslate2.get_cuda_device_count()
+    except Exception:
+        return 0
+
+
 class Transcriber:
-    def __init__(self, model_id: str, threads: int = 2):
+    def __init__(self, model_id: str, threads: int = 2, device: str = "cpu"):
         if not models.installed(model_id):
-            raise AudioError("نزّل نموذج الصوت أولاً من صفحة «المحركات واللغة ← الكلام المسموع»")
+            raise AudioError("نزّل نموذج تحويل الكلام أولاً من صفحة «النماذج»")
         try:
             from faster_whisper import WhisperModel  # type: ignore
         except Exception as e:  # pragma: no cover - packaging problem
             raise AudioError(f"مكتبة تحويل الكلام غير متاحة: {e}")
-        self.model = WhisperModel(str(models.path(model_id)), device="cpu", compute_type="int8", cpu_threads=threads)
+        self.device, self.note = "cpu", ""
+        if device in ("auto", "gpu", "cuda"):
+            try:
+                if _cuda_count() < 1:
+                    raise RuntimeError("لا يوجد كرت NVIDIA متوافق مع CUDA")
+                self.model = WhisperModel(str(models.path(model_id)), device="cuda", compute_type="int8_float16")
+                self.device = "cuda"
+            except Exception as e:
+                if device in ("gpu", "cuda"):
+                    raise AudioError(f"تعذّر تشغيل تحويل الكلام على كرت الشاشة: {e}")
+                self.note = f"يعمل على المعالج: {e}"[:160]
+        if self.device == "cpu":
+            self.model = WhisperModel(str(models.path(model_id)), device="cpu", compute_type="int8", cpu_threads=threads)
 
     def __call__(self, audio: np.ndarray, lang: str | None) -> str:
         segs, _info = self.model.transcribe(audio, language=lang, beam_size=1, best_of=1, temperature=0.0,
@@ -164,10 +187,29 @@ class LoopbackSource:  # pragma: no cover - needs Windows sound hardware
 WHISPER_LANG = {"zh-CN": "zh", "zh-TW": "zh"}
 
 
+def asr_model(settings) -> str:
+    """The speech model to use: the one chosen, else the one for the performance preset that is installed."""
+    a = settings.data.get("audio", {})
+    if a.get("model") and models.installed(a["model"]):
+        return a["model"]
+    preset = settings.data.get("performance", {}).get("preset", "balanced")
+    want = models.DEFAULT_ASR.get(preset, "whisper-small")
+    if models.installed(want):
+        return want
+    for m in ("whisper-large-v3-turbo", "whisper-small", "whisper-base"):
+        if models.installed(m):
+            return m
+    return a.get("model") or want
+
+
 class AudioTranslator(QThread):
-    """Listens, writes down what is said, translates it, and emits one subtitle item per sentence."""
+    """Listens, writes down what is said, translates it, and emits one subtitle item per sentence.
+
+    stage(name, state, message): name is "asr" or "translate"; each stage reports on its own, so the page can show
+    exactly where something failed."""
     line = Signal(dict)
     status = Signal(str, str)
+    stage = Signal(str, str, str)
 
     def __init__(self, settings, manager, parent=None):
         super().__init__(parent)
@@ -188,17 +230,22 @@ class AudioTranslator(QThread):
 
     def run(self):  # pragma: no cover - needs sound hardware; the parts are tested one by one
         a = self.settings.data.get("audio", {})
+        threads = 4 if self.settings.data.get("performance", {}).get("preset") == "high" else 2
         try:
-            asr = Transcriber(a.get("model") or "whisper-base")
+            asr = Transcriber(asr_model(self.settings), threads, a.get("device", "auto"))
             src = LoopbackSource()
         except AudioError as e:
+            self.stage.emit("asr", "error", str(e))
             self.status.emit("error", str(e))
             return
         except Exception as e:
             log.exception("audio start failed")
+            self.stage.emit("asr", "error", f"تعذّر التشغيل: {e}")
             self.status.emit("error", f"تعذّر تشغيل ترجمة الصوت: {e}")
             return
         seg = Segmenter()
+        dev = "كرت الشاشة" if asr.device == "cuda" else "المعالج"
+        self.stage.emit("asr", "ok", f"يستمع إلى: {src.name} — على {dev}" + (f" ({asr.note})" if asr.note else ""))
         self.status.emit("running", f"يستمع إلى: {src.name}")
         last = ""
         try:
@@ -208,13 +255,20 @@ class AudioTranslator(QThread):
                     time.sleep(0.03)
                     continue
                 for audio in seg.feed(x):
+                    heard = time.monotonic()
                     t0 = time.perf_counter()
-                    text = asr(audio, self._lang())
+                    try:
+                        text = asr(audio, self._lang())
+                    except Exception as e:
+                        log.warning("speech recognition failed: %s", e)
+                        self.stage.emit("asr", "error", f"تعذّر تحويل جملة إلى نص: {e}")
+                        continue
                     self.stats["asr_ms"] = (time.perf_counter() - t0) * 1000
                     if not text or text == last:
                         continue
                     last = text
-                    self._translate(text)
+                    self.stage.emit("asr", "ok", f"آخر جملة: {round(self.stats['asr_ms'])} ms")
+                    self._translate(text, heard)
         except Exception as e:
             log.exception("audio loop failed")
             self.status.emit("error", f"توقفت ترجمة الصوت: {e}")
@@ -222,7 +276,7 @@ class AudioTranslator(QThread):
             src.close()
             self.status.emit("stopped", "متوقف")
 
-    def _translate(self, text: str):
+    def _translate(self, text: str, heard: float | None = None):
         prof = self.settings.profile
         gl = tuple((g.get("src", ""), g.get("tr", "")) for g in prof.get("glossary", []) if g.get("src") and g.get("tr"))
         t0 = time.perf_counter()
@@ -231,11 +285,16 @@ class AudioTranslator(QThread):
                                                prof["translate"]["style"], (), gl)[0]
         except Exception as e:
             log.warning("speech translation failed: %s", e)
+            self.stage.emit("translate", "error", f"تعذّرت الترجمة: {e}"[:200])
             return
         self.stats["tr_ms"] = (time.perf_counter() - t0) * 1000
         if res is None:
+            self.stage.emit("translate", "error", "لم تجتز الترجمة الفحص، فلم تُعرض")
             return
+        where = "محلياً" if res.local or res.engine == "local" else f"عبر {res.engine}"
+        self.stage.emit("translate", "ok", f"{where} — {round(self.stats['tr_ms'])} ms")
         self.stats["lines"] += 1
         self.line.emit({"kind": "speech", "label": "", "label_tr": "", "src": text, "tr": res.text,
                         "engine": res.engine, "source": res.source, "key": "speech:" + text[:60],
-                        "t": time.monotonic(), "ms": {"asr": round(self.stats["asr_ms"]), "tr": round(self.stats["tr_ms"])}})
+                        "t": time.monotonic(), "heard_at": heard or time.monotonic(),
+                        "ms": {"asr": round(self.stats["asr_ms"]), "tr": round(self.stats["tr_ms"])}})

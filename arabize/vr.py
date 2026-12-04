@@ -137,6 +137,30 @@ OPENXR_HINT = ("ألعاب الواقع الافتراضي على Meta Quest Lin
                "لتظهر: افتح SteamVR ← الإعدادات ← OpenXR ← «اجعل SteamVR مشغّل OpenXR»، ثم شغّل اللعبة من جديد.")
 
 
+PANEL_W, LOCK_H = 1400, 520        # pixels of the panel picture; the height is fixed while the size lock is on
+
+
+def locked_frame(items: list[dict], style: dict):
+    """The picture sent to the headset. SteamVR stretches a picture to the panel width in metres, so:
+    - the width is always PANEL_W: one pixel is always the same size in the headset;
+    - with the size lock (default) the height is fixed too and the text sits at the bottom, so a short line and a
+      long one have the same letter size and the panel never grows, shrinks or jumps up and down."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter
+    img = render.render_image(items, dict(style), PANEL_W)
+    if style.get("size_lock", True):
+        out = QImage(PANEL_W, LOCK_H, QImage.Format_RGBA8888)
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        h = min(img.height(), LOCK_H)
+        p.drawImage(0, LOCK_H - h, img, 0, img.height() - h, PANEL_W, h)   # a very long text keeps its last lines
+        p.end()
+        return out
+    if img.height() > 1080:                 # SteamVR's limit for one overlay picture
+        img = img.copy(0, img.height() - 1080, img.width(), 1080)
+    return img
+
+
 class VRSubtitle:
     KEY = "arabize.game.subtitle"
 
@@ -153,6 +177,9 @@ class VRSubtitle:
         self.follower = Follower()
         self.world_pose: tuple[list[float], float] | None = None
         self._pose = None
+        # what the panel did last, for the diagnostics page and the log (requirements 7: pose, scale, frame)
+        self.diag = {"frames": 0, "frame_px": (0, 0), "width_m": 0.0, "placement": "", "pose": None,
+                     "size_lock": True, "last_error": ""}
 
     @property
     def active(self) -> bool:
@@ -313,19 +340,36 @@ class VRSubtitle:
         img.save(path, "PNG")
         self.overlay.setOverlayFromFile(self.handle, path)
 
+    def frame(self, items: list[dict]):
+        return locked_frame(items, self.style)
+
     def show_items(self, items: list[dict]) -> None:
         if not self.active:
             return
-        st = dict(self.style)
-        img = render.render_image(items, st, 1400)
-        if img.height() > 1080:                 # SteamVR's limit for one overlay picture
-            img = img.copy(0, img.height() - 1080, img.width(), 1080)
+        img = self.frame(items)
         try:
             self._upload(img)
             if not self.hidden:
                 self.overlay.showOverlay(self.handle)
+            self._note(img)
         except Exception as e:
+            self.diag["last_error"] = str(e)[:200]
             log.warning("VR show failed: %s", e)
+
+    def _note(self, img) -> None:
+        d, st = self.diag, self.style
+        changed = (d["frame_px"] != (img.width(), img.height()) or d["width_m"] != float(st.get("width_m", 1.1))
+                   or d["placement"] != st.get("placement", "head"))
+        d["frames"] += 1
+        d.update(frame_px=(img.width(), img.height()), width_m=float(st.get("width_m", 1.1)),
+                 placement=st.get("placement", "head"), size_lock=bool(st.get("size_lock", True)))
+        hmd = self.hmd_pose() if self.system is not None else None
+        if hmd is not None:
+            d["pose"] = [round(hmd[0][3], 3), round(hmd[1][3], 3), round(hmd[2][3], 3), round(math.degrees(flat_yaw(hmd)), 1)]
+        if changed:
+            log.info("VR panel: frame %sx%s px, width %.2f m (%.5f m/px), placement %s, size lock %s, head %s",
+                     img.width(), img.height(), d["width_m"], d["width_m"] / max(1, img.width()), d["placement"],
+                     d["size_lock"], d["pose"])
 
     def hide(self) -> None:
         if self.active:

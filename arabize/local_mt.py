@@ -1,9 +1,12 @@
-"""The local translation engine: NLLB-200 or Opus-MT run by CTranslate2 on this computer, no internet, no key.
+"""The local translation engine: M2M100-418M or Opus-MT run by CTranslate2 on this computer — no internet, no key.
 
-CTranslate2 is only the runtime; the model is NLLB (or Opus-MT). Text goes through the model once.
+CTranslate2 is only the runtime; the model is M2M100 (or Opus-MT). Text goes through the model once.
+Processing mode (requirements 10): "auto" tries the NVIDIA card (CUDA) and falls back to the processor, saying why;
+"gpu" uses the card or reports the error; "cpu" always uses the processor.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -11,12 +14,11 @@ import time
 from . import models, quality
 from .engines import Engine, EngineError, note_latency
 
-FLORES = {
-    "ar": "arb_Arab", "en": "eng_Latn", "fr": "fra_Latn", "es": "spa_Latn", "de": "deu_Latn", "it": "ita_Latn",
-    "pt": "por_Latn", "tr": "tur_Latn", "ru": "rus_Cyrl", "uk": "ukr_Cyrl", "ja": "jpn_Jpan", "ko": "kor_Hang",
-    "zh-CN": "zho_Hans", "zh-TW": "zho_Hant", "pl": "pol_Latn", "id": "ind_Latn", "fa": "pes_Arab", "ur": "urd_Arab",
-    "hi": "hin_Deva", "nl": "nld_Latn", "vi": "vie_Latn", "th": "tha_Thai",
-}
+# app language -> M2M100 language token
+M2M = {c: f"__{c}__" for c in ("ar", "en", "fr", "es", "de", "it", "pt", "tr", "ru", "uk", "ja", "ko", "pl", "id",
+                                 "fa", "ur", "hi", "nl", "vi", "th")}
+M2M.update({"zh-CN": "__zh__", "zh-TW": "__zh__"})
+OPUS_OTHER_SCRIPT = ("ar", "fa", "ur", "ru", "uk", "ja", "ko", "zh-CN", "zh-TW", "hi", "th")
 
 STATUS = {"model": "", "device": "", "error": "", "loaded": False}
 _loaded: dict[tuple, "_Model"] = {}
@@ -33,43 +35,46 @@ class _Model:
         p = models.path(model_id)
         self.kind = models.CATALOG[model_id]["kind"]
         threads = max(1, min(4, (os.cpu_count() or 4) // 2))
-        want_gpu = device in ("auto", "cuda")
-        self.device = "cpu"
-        err = ""
-        if want_gpu:
+        self.device, err = "cpu", ""
+        if device in ("auto", "gpu", "cuda"):
             try:
-                if ctranslate2.get_cuda_device_count() > 0:
-                    self.tr = ctranslate2.Translator(str(p), device="cuda", compute_type="int8_float16")
-                    self.device = "cuda"
-            except Exception as e:     # no usable NVIDIA runtime: the processor does it, and we say why
-                err = f"كرت الشاشة غير متاح للترجمة: {e}"[:200]
+                if ctranslate2.get_cuda_device_count() < 1:
+                    raise RuntimeError("لا يوجد كرت NVIDIA متوافق مع CUDA")
+                self.tr = ctranslate2.Translator(str(p), device="cuda", compute_type="int8_float16")
+                self.tr.translate_batch([["▁a", "</s>"]] if self.kind == "marian" else [["__en__", "▁a", "</s>"]],
+                                        target_prefix=None if self.kind == "marian" else [["__ar__"]], max_decoding_length=4)
+                self.device = "cuda"
+            except Exception as e:
+                if device in ("gpu", "cuda"):     # the user asked for the card: say it failed, do not hide it
+                    raise EngineError(f"تعذّر تشغيل الترجمة على كرت الشاشة: {e}", retryable=False)
+                err = f"يعمل على المعالج لأن كرت الشاشة غير متاح: {e}"[:200]
         if self.device == "cpu":
             self.tr = ctranslate2.Translator(str(p), device="cpu", compute_type="int8", inter_threads=1,
                                              intra_threads=threads)
-        STATUS.update(model=model_id, device=self.device, error=err, loaded=True)
-        if self.kind == "nllb":
+        STATUS.update(model=model_id, device=self.device, error=err, loaded=True, loaded_at=time.time())
+        if self.kind == "m2m100":
             self.sp_src = self.sp_tgt = spm.SentencePieceProcessor(model_file=str(p / "sentencepiece.bpe.model"))
             self.prefix = None
         else:
             self.sp_src = spm.SentencePieceProcessor(model_file=str(p / "source.spm"))
             self.sp_tgt = spm.SentencePieceProcessor(model_file=str(p / "target.spm"))
             self.prefix = ">>ara<<" if _in_vocab(p, ">>ara<<") else None
+        self.used = time.monotonic()
 
     def translate(self, lines: list[str], src: str, tgt: str) -> list[str]:
+        self.used = time.monotonic()
         batch, prefix = [], []
         for line in lines:
             toks = self.sp_src.encode(line, out_type=str)[:400]
-            if self.kind == "nllb":
-                lang = src if src != "auto" else quality.detect(line)
-                if lang not in FLORES or tgt not in FLORES:
+            lang = src if src != "auto" else quality.detect(line)
+            if self.kind == "m2m100":
+                if lang not in M2M or tgt not in M2M:
                     raise EngineError(f"اللغة غير مدعومة في المحرك المحلي: {lang}", retryable=False)
-                batch.append([FLORES[lang]] + toks + ["</s>"])
-                prefix.append([FLORES[tgt]])
+                batch.append([M2M[lang]] + toks + ["</s>"])
+                prefix.append([M2M[tgt]])
             else:
                 # a short English line can look French or Spanish to the guesser: only another alphabet is refused
-                lang = src if src != "auto" else quality.detect(line)
-                other_script = lang in ("ar", "fa", "ur", "ru", "uk", "ja", "ko", "zh-CN", "zh-TW", "hi", "th")
-                if tgt != "ar" or (src != "auto" and src != "en") or other_script:
+                if tgt != "ar" or (src != "auto" and src != "en") or lang in OPUS_OTHER_SCRIPT:
                     raise EngineError("نموذج Opus-MT يترجم من الإنجليزية إلى العربية فقط", retryable=False)
                 batch.append(([self.prefix] if self.prefix else []) + toks + ["</s>"])
         longest = max((len(b) for b in batch), default=8)
@@ -79,7 +84,7 @@ class _Model:
         out = []
         for r in res:
             hyp = r.hypotheses[0]
-            if self.kind == "nllb" and hyp and hyp[0] in FLORES.values():
+            if self.kind == "m2m100" and hyp and hyp[0] in M2M.values():
                 hyp = hyp[1:]
             out.append(self.sp_tgt.decode(hyp).strip())
         return out
@@ -123,25 +128,45 @@ def unload() -> None:
     STATUS.update(loaded=False)
 
 
+def unload_idle(idle_s: float = 600.0) -> bool:
+    """Free the model's memory when it was not used for a while (it reloads on the next line)."""
+    with _load_lock:
+        idle = [k for k, m in _loaded.items() if time.monotonic() - m.used > idle_s]
+        for k in idle:
+            del _loaded[k]
+    if idle:
+        STATUS.update(loaded=False)
+    return bool(idle)
+
+
 class LocalEngine(Engine):
     id = "local"
+    name = "المحرك المحلي"
     local = True
-    hedgeable = False
+    online_service = False
 
     def model_id(self) -> str:
-        m = self.cfg.get("local_model") or "opus-en-ar"
-        return m if m in models.CATALOG and models.CATALOG[m]["kind"] in ("nllb", "marian") else "opus-en-ar"
+        m = self.cfg.get("local_model") or models.DEFAULT_MT
+        return m if m in models.CATALOG and models.CATALOG[m]["kind"] in ("m2m100", "marian") else models.DEFAULT_MT
 
     def available(self) -> bool:
         return models.installed(self.model_id())
 
+    def version(self) -> str:
+        return f"{self.model_id()}:{models.fingerprint(self.model_id())[:12]}"
+
+    def supports(self, src: str, tgt: str) -> bool:
+        if models.CATALOG[self.model_id()]["kind"] == "marian":
+            return tgt == "ar" and src in ("auto", "en")
+        return tgt in M2M and (src == "auto" or src in M2M)
+
     def warmup(self) -> None:
-        get_model(self.model_id(), self.cfg.get("local_device", "cpu"))
+        get_model(self.model_id(), self.cfg.get("local_device", "auto"))
 
     def translate(self, r):
         if not self.available():
             raise EngineError("نزّل نموذج الترجمة المحلي من صفحة المحركات", retryable=False)
-        m = get_model(self.model_id(), self.cfg.get("local_device", "cpu"))
+        m = get_model(self.model_id(), self.cfg.get("local_device", "auto"))
         lines = r.text.split("\n")
         idx = [i for i, l in enumerate(lines) if l.strip()]
         t0 = time.perf_counter()

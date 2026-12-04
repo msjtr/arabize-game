@@ -18,7 +18,7 @@ from . import styles
 
 APP_NAME_AR = "عرب لعبتك"
 APP_NAME_EN = "Arabize Game"
-APP_VERSION = "1.5.1"
+APP_VERSION = "2.0.0"
 
 
 def data_dir() -> Path:
@@ -45,13 +45,15 @@ LANG_NAMES_EN = {
     "zh-CN": "Simplified Chinese", "zh-TW": "Traditional Chinese", "pl": "Polish", "id": "Indonesian",
 }
 
+# fixed order (requirements, section 2): the local engine, then the optional official cloud services
 ENGINE_INFO = {
-    "local": {"name": "المحرك المحلي (مجاني، بدون إنترنت)", "needs_key": False},
-    "google": {"name": "Google (مجاني)", "needs_key": False},
-    "mymemory": {"name": "MyMemory (مجاني)", "needs_key": False},
-    "claude": {"name": "Claude (ذكي، يحتاج مفتاح API)", "needs_key": True},
-    "deepl": {"name": "DeepL (يحتاج مفتاح API)", "needs_key": True},
+    "local": {"name": "المحرك المحلي (مجاني، بدون إنترنت)", "needs_key": False, "online": False},
+    "microsoft": {"name": "Microsoft Translator (مفتاحك)", "needs_key": True, "online": True},
+    "gcloud": {"name": "Google Cloud Translation (مفتاحك)", "needs_key": True, "online": True},
+    "amazon": {"name": "Amazon Translate (مفتاحك)", "needs_key": True, "online": True},
+    "libre": {"name": "LibreTranslate (خادمك)", "needs_key": True, "online": True},
 }
+SECRET_FIELDS = ("microsoft_key", "gcloud_key", "amazon_access", "amazon_secret", "libre_key")
 
 DEFAULT_HOTKEYS = {
     "toggle": "Ctrl+Shift+T",       # start / stop live translation
@@ -112,6 +114,7 @@ DEFAULT_PROFILE = {
         "vr": {
             "distance_m": 1.4, "width_m": 1.1, "height_m": -0.35, "side_m": 0.0,
             "placement": "head",    # head (fixed in view) | follow (lazy, smooth) | world (fixed in the room)
+            "size_lock": True,      # "قفل حجم الترجمة": the same letter size and panel size for every line
             "font_size": 44, "color": "#FFFFFF", "bg": "#0A0E1F", "bg_opacity": 80,
             "show_original": False, "font_family": styles.DEFAULT_FONT, "bold": True,
             "box": "card", "text_fx": "shadow", "accent": "#E7B964", "fx_in": "fade", "fx_out": "fade", "fx_ms": 240,
@@ -128,19 +131,27 @@ DEFAULT_SETTINGS = {
     "minimize_to_tray": True,
     "hotkeys": DEFAULT_HOTKEYS,
     "engines": {
-        "order": ["local", "google", "mymemory", "claude", "deepl"],
-        "enabled": {"local": True, "google": True, "mymemory": False, "claude": False, "deepl": False},
-        # local engine: which model, where it runs, and whether online engines may step in when it fails
-        "local_model": "opus-en-ar", "local_device": "cpu", "online_fallback": False,
-        "claude_key": "", "claude_model": "claude-haiku-5-5",
-        "deepl_key": "", "mymemory_email": "",
-        "timeout_s": 6,
+        "order": ["local", "microsoft", "gcloud", "amazon", "libre"],
+        "enabled": {"local": True, "microsoft": True, "gcloud": True, "amazon": True, "libre": True},
+        # local engine: which model and where it runs (auto | gpu | cpu)
+        "local_model": "m2m100-418m", "local_device": "auto",
+        # optional cloud engines: used only when filled in. Keys are stored encrypted (secrets_store)
+        "microsoft_key": "", "microsoft_region": "", "gcloud_key": "",
+        "amazon_access": "", "amazon_secret": "", "amazon_region": "us-east-1",
+        "libre_url": "", "libre_key": "",
+        "timeout_s": 8,
     },
     "profiles": {"default": DEFAULT_PROFILE},
     # what is said out loud (game or video sound) -> text -> translation, all on this computer
-    "audio": {"on": False, "model": "whisper-base", "lang": "auto"},
+    # output: "subtitles" (text in the floating bar) | "dubbing" (Arabic voice) | "both"
+    "audio": {"on": False, "model": "", "lang": "auto", "device": "auto", "output": "subtitles"},
+    # Arabic voice (Windows voices). Off by default; nothing is loaded while it is off
+    "dubbing": {"voice": "", "volume": 85, "out_device": "", "delay_ms": 0, "max_age_s": 6.0, "rate": 1.0},
+    "updates": {"check": True, "channel": "stable"},
+    "privacy": {"save_history": False, "log_texts": False},
     "templates": {},                # the user's own saved looks: id -> {name, desc, look}
-    "performance": {"preset": "balanced", "gpu": False},   # light | balanced | high; gpu = OCR on the graphics card
+    # preset: light | balanced | high. processing: auto | gpu | cpu (each engine reports what it really uses)
+    "performance": {"preset": "balanced", "gpu": False, "processing": "auto", "unload_idle_min": 10},
     # performance readout over the game: which readings, and in which corner
     "hud": {"on": False, "corner": "top-left", "fps": True, "cpu_temp": True, "gpu_temp": True, "cpu": True,
             "ram": True, "ping": True, "scale": 100},
@@ -182,7 +193,7 @@ class Settings:
         return self._normalize(raw)
 
     # ---------- backup ----------
-    SECRET_KEYS = ("claude_key", "deepl_key")
+    SECRET_KEYS = SECRET_FIELDS
 
     def export_text(self, include_keys: bool = False) -> str:
         """All settings (every game, templates, dictionary, shortcuts) as one file. API keys are left out unless asked."""
@@ -225,16 +236,25 @@ class Settings:
         if data["active_profile"] not in data["profiles"]:
             data["active_profile"] = "default"
         data["hotkeys"] = deep_merge(DEFAULT_HOTKEYS, data.get("hotkeys", {}))
-        # 1.5: the local engine comes first for settings saved by older versions
+        # 2.0: the fixed order of the requirements; engines of older versions are gone (unofficial Google,
+        # MyMemory, Claude, DeepL), and so are their keys
         eng = data["engines"]
-        order = [e for e in eng.get("order", []) if e in ENGINE_INFO]
-        if "local" not in order:
-            order.insert(0, "local")
-            eng.setdefault("enabled", {})["local"] = True
+        eng["order"] = list(ENGINE_INFO)
+        en = eng.setdefault("enabled", {})
         for e in ENGINE_INFO:
-            if e not in order:
-                order.append(e)
-        eng["order"] = order
+            en.setdefault(e, True)
+        for old in ("google", "mymemory", "claude", "deepl"):
+            en.pop(old, None)
+        for old in ("claude_key", "claude_model", "deepl_key", "mymemory_email", "online_fallback"):
+            eng.pop(old, None)
+        if eng.get("local_model") not in ("m2m100-418m", "opus-en-ar"):
+            eng["local_model"] = "m2m100-418m"
+        if eng.get("local_device") == "cpu" and (raw.get("engines") or {}).get("local_device") is None:
+            eng["local_device"] = "auto"
+        if data.get("audio", {}).get("model") in ("whisper-base", "whisper-small", "whisper-large-v3-turbo", ""):
+            pass
+        else:
+            data["audio"]["model"] = ""
         return data
 
     def save(self) -> None:
