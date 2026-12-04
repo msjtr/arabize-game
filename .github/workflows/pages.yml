@@ -20,6 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Translation server address (repository variable TRANSLATE_URL; a public https address, never a key)
+        env:
+          TRANSLATE_URL: ${{ vars.TRANSLATE_URL }}
+          SERVICE_NAME: ${{ vars.TRANSLATE_SERVICE_NAME }}
+        run: |
+          if [ -n "$TRANSLATE_URL" ]; then
+            python3 -c "import json,os; json.dump({'translate_url': os.environ['TRANSLATE_URL'], 'service_name': os.environ.get('SERVICE_NAME','')}, open('site/config.json','w'))"
+          fi
+          cat site/config.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

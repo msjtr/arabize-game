@@ -1,12 +1,13 @@
 name: Offline models (build, test, publish)
 # Converts the official weights to CTranslate2 int8, proves they load and translate through the app's own code,
-# then publishes them with their SHA-256 fingerprints (models.json) as the release "models-v1".
+# compares the two local translation models on the same game sentences, and publishes everything with SHA-256
+# fingerprints (models.json, which also names the model that won the comparison) as the release "models-v2".
 # The app downloads from that release and refuses any file whose fingerprint does not match.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the release models-v1 after the tests pass"
+        description: "Publish the release models-v2 after the tests pass"
         type: boolean
         default: true
 permissions:
@@ -30,8 +31,8 @@ jobs:
       - name: Convert translation models (int8)
         run: |
           mkdir -p out dist
-          ct2-transformers-converter --model facebook/nllb-200-distilled-600M --quantization int8 \
-            --output_dir out/nllb-600m --copy_files sentencepiece.bpe.model
+          ct2-transformers-converter --model facebook/m2m100_418M --quantization int8 \
+            --output_dir out/m2m100-418m --copy_files sentencepiece.bpe.model
           ct2-transformers-converter --model Helsinki-NLP/opus-mt-en-ar --quantization int8 \
             --output_dir out/opus-en-ar --copy_files source.spm target.spm
           for m in out/*; do echo "$m"; ls -la "$m"; done
@@ -39,17 +40,19 @@ jobs:
         run: |
           python - <<'EOF'
           from huggingface_hub import snapshot_download
-          for size in ("base", "small"):
-              snapshot_download(f"Systran/faster-whisper-{size}", local_dir=f"out/whisper-{size}",
+          for repo, name in (("Systran/faster-whisper-base", "base"), ("Systran/faster-whisper-small", "small"),
+                             ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", "large-v3-turbo")):
+              snapshot_download(repo, local_dir=f"out/whisper-{name}",
                                 allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
           EOF
           rm -rf out/*/.cache
       - name: Zip and fingerprint
         run: |
-          (cd out/nllb-600m && zip -qr ../../dist/nllb-200-distilled-600M-int8.zip .)
+          (cd out/m2m100-418m && zip -qr ../../dist/m2m100-418M-int8.zip .)
           (cd out/opus-en-ar && zip -qr ../../dist/opus-mt-en-ar-int8.zip .)
           (cd out/whisper-base && zip -qr ../../dist/faster-whisper-base.zip .)
           (cd out/whisper-small && zip -qr ../../dist/faster-whisper-small.zip .)
+          (cd out/whisper-large-v3-turbo && zip -qr ../../dist/faster-whisper-large-v3-turbo.zip .)
           python - <<'EOF'
           import hashlib, json, os
           out = {}
@@ -69,20 +72,32 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           espeak-ng -v en-us -s 150 -w speech.wav "Open the gate and follow me to the old tower."
-          ARABIZE_SPEECH_WAV=$PWD/speech.wav python -m pytest -q -s -rs tests/test_local_models.py
-      - name: Publish models-v1
+          ARABIZE_SPEECH_WAV=$PWD/speech.wav ARABIZE_BENCH_OUT=$PWD/dist/benchmark.json python -m pytest -q -s -rs tests/test_local_models.py
+          # the winner of the measured comparison becomes the recommended model in models.json
+          python - <<'EOF'
+          import json
+          b = json.load(open("dist/benchmark.json")); m = json.load(open("dist/models.json"))
+          rank = sorted(b, key=lambda k: (-b[k]["passed"], b[k]["median_ms"]))
+          m["_recommended_mt"] = rank[0]; m["_benchmark"] = b
+          json.dump(m, open("dist/models.json", "w"), indent=2)
+          print("recommended:", rank[0], json.dumps(b, indent=2))
+          EOF
+      - name: Publish models-v2
         if: inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: models-v1
-          name: "Offline models v1 (عرب لعبتك)"
+          tag_name: models-v2
+          name: "Offline models v2 (عرب لعبتك)"
           make_latest: false
           body: |
-            Offline models used by عرب لعبتك | Arabize Game 1.5+. Downloaded from inside the app; each file is checked
-            against models.json before use.
-            - nllb-200-distilled-600M-int8.zip — Meta NLLB-200 distilled 600M, CTranslate2 int8 (CC-BY-NC 4.0)
+            Offline models used by عرب لعبتك | Arabize Game 2.0+. Downloaded from inside the app after the user agrees
+            to the size; each file is checked against models.json before use.
+            - m2m100-418M-int8.zip — Facebook M2M100 418M, CTranslate2 int8 (MIT)
             - opus-mt-en-ar-int8.zip — Helsinki-NLP opus-mt-en-ar, CTranslate2 int8 (CC-BY 4.0)
             - faster-whisper-base.zip / faster-whisper-small.zip — OpenAI Whisper via Systran faster-whisper (MIT)
+            - faster-whisper-large-v3-turbo.zip — OpenAI Whisper Large-v3-Turbo via mobiuslabsgmbh (MIT)
+            - benchmark.json — the measured comparison of the two translation models
           files: |
             dist/*.zip
             dist/models.json
+            dist/benchmark.json
