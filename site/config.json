@@ -1,0 +1,5 @@
+{
+  "_comment": "Address of the project's translation server (server/translate_proxy.py), https only. Empty = the site says translation is not set up. Never put an API key here.",
+  "translate_url": "",
+  "service_name": ""
+}

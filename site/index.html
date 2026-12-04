@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>عرب لعبتك | Arabize Game</title>
-<meta name="description" content="عرب لعبتك: ترجم نصوص الألعاب ولقطات الشاشة إلى العربية مجاناً، مع عرض سينمائي للترجمة.">
+<meta name="description" content="عرب لعبتك: برنامج مجاني لويندوز يترجم نصوص الألعاب وكلامها إلى العربية على جهازك، وموقع لتجربة الترجمة.">
 <meta property="og:title" content="عرب لعبتك | Arabize Game">
-<meta property="og:description" content="ترجم نصوص الألعاب ولقطات الشاشة إلى العربية مجاناً.">
+<meta property="og:description" content="ترجمة نصوص الألعاب وكلامها إلى العربية — برنامج مجاني لويندوز.">
 <meta name="theme-color" content="#070A16">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1396,7 +1396,7 @@ function applyAll(){
   document.querySelectorAll("#subColor button").forEach(b=>b.classList.toggle("on",b.dataset.c===S.subColor));
   document.querySelectorAll("#themeSw button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.theme));
   document.querySelectorAll("#speedSeg button").forEach(b=>b.classList.toggle("on",+b.dataset.s===+S.speed));
-  $("styleChip").textContent="ترجمة مجانية";
+  $("styleChip").textContent="عبر خادم المشروع";
   $("float").style.setProperty("--fw",S.floatW+"vw");$("pFloat").classList.toggle("on",S.floatOn);
   $("tglOverlay").classList.toggle("on",S.overlay);$("shot").classList.toggle("orig",!S.overlay);
   floatShow(S.floatOn);dust.start();saveS();
@@ -1537,37 +1537,45 @@ function splitText(text,limit){
 }
 
 /* ============ engine ============ */
-let sampleFn;
-function setEngine(st){const e=$("engine");e.className="engine "+(st||"");e.lastChild.textContent=st==="ok"?"ترجمة مجانية":st==="bad"?"لا يوجد اتصال":"جارٍ الفحص";e.title="Google، ثم MyMemory عند التعطل"}
-async function getSample(){setEngine(navigator.onLine===false?"bad":"ok");return FREE}
-addEventListener("online",()=>setEngine("ok"));addEventListener("offline",()=>setEngine("bad"));
+/* Translation goes only through the project's own server (server/translate_proxy.py): an official API or a
+   self-hosted LibreTranslate behind it, with its key kept on the server. No key is ever in this page.
+   The address comes from config.json next to this page. Without it the page says the service is not set up
+   and shows no translation at all. */
+let sampleFn,TR_CFG={url:"",name:""},TR_READY=null;
+function setEngine(st,why){const e=$("engine");e.className="engine "+(st==="ok"?"ok":st==="checking"?"":"bad");
+  e.lastChild.textContent=st==="ok"?"الترجمة متصلة":st==="off"?"خدمة الترجمة غير مهيأة":st==="bad"?"خدمة الترجمة لا تستجيب":"جارٍ الفحص";
+  e.title=why||(TR_CFG.url?("الترجمة عبر خادم المشروع: "+(TR_CFG.name||new URL(TR_CFG.url).host)):"لم يُضبط عنوان خادم الترجمة في config.json")}
+async function loadCfg(){
+  try{const r=await fetch("config.json",{cache:"no-store"});if(r.ok){const c=await r.json();
+    if(c&&typeof c.translate_url==="string"&&/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(c.translate_url))TR_CFG={url:c.translate_url.replace(/\/+$/,""),name:c.service_name||""}}}catch(e){}
+  return TR_CFG}
+async function getSample(){
+  if(TR_READY===null)TR_READY=(async()=>{await loadCfg();if(!TR_CFG.url){setEngine("off");return false}
+    try{const r=await fetch(TR_CFG.url+"/health",{cache:"no-store"});const ok=r.ok;setEngine(ok?"ok":"bad");return ok}
+    catch(e){setEngine("bad");return false}})();
+  const ok=await TR_READY;if(!ok&&TR_CFG.url)TR_READY=null;   // a server that was down is tried again next time
+  return ok?FREE:(TR_CFG.url?null:false)}
+addEventListener("online",()=>{TR_READY=null;getSample()});addEventListener("offline",()=>setEngine("bad","لا يوجد اتصال بالإنترنت"));
 
-/* ============ free engine: Google, then MyMemory; OCR with Tesseract inside the browser ============ */
+/* ============ translation through the project's server; OCR with Tesseract inside the browser ============ */
 const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 const FREE={
-  async _get(url,signal){
-    let r;try{r=await fetch(url,{signal})}catch(e){if(signal&&signal.aborted)throw {code:"cancelled"};throw {code:"upstream_error",net:true}}
-    if(r.status===429)throw {code:"rate_limited"};if(!r.ok)throw {code:"upstream_error"};return r.json()},
-  async google(text,s,t,signal){
-    const d=await this._get("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl="+(s==="auto"?"auto":s)+"&tl="+t+"&q="+encodeURIComponent(text),signal);
-    const out=(d[0]||[]).map(x=>(x&&x[0])||"").join("");if(!out.trim())throw {code:"empty_completion"};
-    return {text:out,lang:typeof d[2]==="string"?d[2]:null,engine:"Google"}},
-  async mymemory(text,s,t,signal){
-    const parts=[];let buf="";for(const w of text.split(/(?<=[.!?؟。\n])\s*/)){if((buf+" "+w).length>450&&buf){parts.push(buf);buf=w}else buf=buf?buf+" "+w:w}if(buf)parts.push(buf);
-    const out=[];let lang=null;
-    for(const p of parts){const d=await this._get("https://api.mymemory.translated.net/get?q="+encodeURIComponent(p)+"&langpair="+(s==="auto"?"autodetect":s)+"|"+t,signal);
-      const tx=d&&d.responseData&&d.responseData.translatedText;if(+d.responseStatus!==200||!tx||/MYMEMORY WARNING/i.test(tx))throw {code:+d.responseStatus===429?"rate_limited":"upstream_error"};
-      out.push(tx);lang=lang||d.responseData.detectedLanguage||null}
-    return {text:out.join(" "),lang,engine:"MyMemory"}},
+  async server(text,s,t,signal){
+    if(!TR_CFG.url)throw {code:"not_configured"};
+    let r;try{r=await fetch(TR_CFG.url+"/translate",{method:"POST",signal,headers:{"content-type":"application/json"},
+      body:JSON.stringify({q:text,source:s==="auto"?"auto":s,target:t,format:"text"})})}
+    catch(e){if(signal&&signal.aborted)throw {code:"cancelled"};throw {code:"upstream_error",net:true}}
+    if(r.status===429)throw {code:"rate_limited"};if(!r.ok)throw {code:"upstream_error"};
+    const d=await r.json();const out=d&&typeof d.translatedText==="string"?d.translatedText:"";
+    if(!out.trim())throw {code:"empty_completion"};
+    return {text:out,lang:(d.detectedLanguage&&d.detectedLanguage.language)||null,engine:d.engine||TR_CFG.name||"server"}},
   async translate(text,s,t,terms,signal){
     let src0=text;for(const g of terms||[])src0=src0.replace(new RegExp(escRe(g.from),"gi"),g.to);   // glossary: the fixed term wins
     const pieces=splitText(src0,1200),out=[];let lang=null,engine="";
     for(const p of pieces){
       if(!p.trim()){out.push(p);continue}
       const lead=p.match(/^\s*/)[0],trail=p.match(/\s*$/)[0];let r=null,err=null;
-      for(const f of ["google","mymemory"]){
-        for(let a=0;a<2&&!r;a++){try{r=await this[f](p.trim(),s,t,signal)}catch(e){if(e.code==="cancelled")throw e;err=e;if(e.code!=="upstream_error"||!e.net)break;await new Promise(z=>setTimeout(z,600))}}
-        if(r)break}
+      for(let a=0;a<2&&!r;a++){try{r=await this.server(p.trim(),s,t,signal)}catch(e){if(e.code==="cancelled")throw e;err=e;if(e.code!=="upstream_error"||!e.net)break;await new Promise(z=>setTimeout(z,600))}}
       if(!r)throw err||{code:"upstream_error"};
       out.push(lead+r.text+trail);lang=lang||r.lang;engine=r.engine}
     return {text:out.join(""),lang,engine}},
@@ -1695,8 +1703,9 @@ List blocks in on-screen reading order. Put each dialogue choice in its own bloc
 function extract(raw){const lang=(raw.match(/<lang>\s*([A-Za-z-]{2,8})\s*<\/lang>/)||[])[1]||null;const m=raw.match(/<translation>([\s\S]*?)(<\/translation>|$)/);
   const out=m?m[1]:(raw.includes("<lang>")?"":raw);return {lang,text:out.replace(/^\n+|\n+$/g,"")}}
 function normLang(c){if(!c||typeof c!=="string")return null;c=c.toLowerCase();if(c==="zh"||c==="zh-cn"||c==="zh-hans")return "zh-CN";if(c==="zh-tw"||c==="zh-hant")return "zh-TW";return validTgt(c)?c:null}
-const ERR_FREE={rate_limited:"وصلت خدمة الترجمة المجانية إلى حدّها مؤقتاً. انتظر دقيقة ثم أعد المحاولة؛ الأجزاء المترجمة محفوظة.",
-  upstream_error:"تعذّر الوصول إلى خدمة الترجمة. تأكد من اتصالك بالإنترنت ثم أعد المحاولة.",
+const NOT_CONFIGURED="خدمة الترجمة في هذا الموقع غير مهيأة بعد: لم يُربط الموقع بخادم ترجمة. لم تُعرض أي ترجمة.\n\nللترجمة الآن استخدم برنامج «عرب لعبتك» على ويندوز: يترجم على جهازك مجاناً وبدون إنترنت.";
+const ERR_FREE={not_configured:NOT_CONFIGURED,rate_limited:"وصل خادم الترجمة إلى حدّه مؤقتاً. انتظر دقيقة ثم أعد المحاولة؛ الأجزاء المترجمة محفوظة.",
+  upstream_error:"تعذّر الوصول إلى خادم الترجمة. تأكد من اتصالك بالإنترنت ثم أعد المحاولة.",
   empty_completion:"رجعت خدمة الترجمة بنتيجة فارغة. أعد المحاولة."};
 const ERR={not_granted:"رُفض إذن استخدام محرّك الترجمة. أعد تحميل الصفحة، ثم ابدأ الترجمة واضغط «سماح» في طلب الإذن.",
   sampling_disabled:"محرّك الترجمة غير مفعّل لهذا الحساب.",capability_disabled:"محرّك الترجمة يعمل من حساب Claude الخاص بمن يفتح الصفحة، وهو غير متاح الآن.\n\n1. سجّل الدخول إلى claude.ai من نفس المتصفح.\n2. افتح رابط الصفحة من جديد.\n3. عند أول ترجمة وافق على طلب الإذن.",
@@ -1728,7 +1737,8 @@ async function translate(){
   const keyOf=c=>{const terms=glossFor(c);return {terms,key:["t",s,t,style,hash(JSON.stringify(terms)),c].join("|")}};
   let sample=null;
   if(chunks.some(c=>c.trim()&&cget(keyOf(c).key)===null)){sample=await getSample();
-    if(!sample){setStatus("تعذّرت الترجمة. لم تُعرض نتيجة وهمية.","err");return modal("تعذّر الترجمة",ERR.capability_disabled)}}
+    if(!sample){setStatus(sample===false?"خدمة الترجمة غير مهيأة — لم تُعرض أي ترجمة.":"خادم الترجمة لا يستجيب الآن — لم تُعرض أي ترجمة.","err");
+      return modal("تعذّر الترجمة",sample===false?NOT_CONFIGURED:ERR_FREE.upstream_error)}}
   player.stop();stopSpeech();$("output").value="";outCount();setProg(2);setStatus("جارٍ الترجمة…");
   controller=new AbortController();busy(true,"text");const signal=controller.signal;
   const out=[];let cached=0,done=0,trunc=false,gotLang=null;
@@ -1844,7 +1854,7 @@ async function readShot(){
   const key=["img",t,style,tier,hash(JSON.stringify(gloss.slice(0,80))),await imgHash(shot.blob)].join("|");
   let data=cget(key);
   if(!data){
-    const sample=await getSample();if(!sample){setStatus("تعذّرت القراءة. لم تُعرض نتيجة وهمية.","err");return modal("تعذّرت قراءة الصورة",ERR.capability_disabled)}
+    const sample=await getSample();if(!sample){setStatus("تعذّرت الترجمة — لم تُعرض أي ترجمة.","err");return modal("تعذّرت ترجمة الصورة",sample===false?NOT_CONFIGURED:ERR_FREE.upstream_error)}
     let lim=null;try{lim=await sample.limits()}catch(e){}
     if(lim&&!lim.images)return modal("تعذّرت قراءة الصورة",ERR.images_unavailable);
     player.stop();stopSpeech();controller=new AbortController();busy(true,"shot");$("shot").classList.add("scanning");$("boxes").innerHTML="";
@@ -2005,7 +2015,7 @@ async function liveTick(){
 async function liveRead(c){
   LV.busy=true;lvChip("يقرأ النص…","live");const t0=performance.now();
   try{
-    const sample=await getSample();if(!sample)throw {code:"capability_disabled"};
+    const sample=await getSample();if(!sample)throw {code:sample===false?"not_configured":"upstream_error"};
     const t=tgt.value;LV.ctl=new AbortController();
     const data=await readFrame(sample,c,t,LV.ctl.signal,orig=>similar(orig,LV.seen));LV.ocrMs=performance.now()-t0;
     if(!data||data.same){lvChip("لا نص جديد","live");return}
@@ -2168,6 +2178,9 @@ async function pipOpen(){
   }
   modal("تعذّر فتح النافذة العائمة",`المتصفح رفض فتحها${LV.pipErr?" ("+LV.pipErr+")":""}. افتح الموقع العام msjtr.github.io/arabize-game في Chrome أو Edge على الكمبيوتر (وليس من داخل تطبيق آخر)، ثم أعد المحاولة. أو استخدم برنامج الكمبيوتر الذي يعرض الترجمة فوق اللعبة مباشرة.`)}
 async function liveBegin(){
+  const ok=await getSample();
+  if(!ok){setStatus(ok===false?"خدمة الترجمة غير مهيأة — لا تبدأ الترجمة المباشرة.":"خادم الترجمة لا يستجيب الآن.","err");
+    return modal("الترجمة المباشرة غير متاحة",ok===false?NOT_CONFIGURED:ERR_FREE.upstream_error)}
   if(await pipDoc()){setStatus("في النافذة العائمة اضغط «اختر نافذة اللعبة»، ثم ضعها فوق اللعبة.","ok");toast("اضغط «اختر نافذة اللعبة» في النافذة العائمة");return}
   await liveStart("screen");if(LV.stream)pipOpen()}
 function pipUpdate(){
