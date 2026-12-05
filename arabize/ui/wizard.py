@@ -67,7 +67,7 @@ class FirstRunWizard(QDialog):
         w4, l4 = self._page_l("النماذج", "نموذج الترجمة مطلوب للترجمة المحلية. نموذج الكلام مطلوب فقط لترجمة كلام اللعبة. "
                                          "يُعرض الحجم قبل التنزيل، ويُستكمل التنزيل إن انقطع.")
         e = ctrl.settings
-        self.mt_box = ModelBox(["m2m100-418m", "opus-en-ar"], lambda: e.data["engines"].get("local_model", "m2m100-418m"),
+        self.mt_box = ModelBox(["opus-en-ar", "m2m100-418m"], lambda: e.data["engines"].get("local_model", "opus-en-ar"),
                                lambda m: (e.set("engines.local_model", m), e.set("engines.local_model_chosen", True)))
         l4.addWidget(QLabel("<b>الترجمة</b>")); l4.addWidget(self.mt_box)
         self.asr_box = ModelBox(["whisper-base", "whisper-small", "whisper-large-v3-turbo"], self._asr_default,

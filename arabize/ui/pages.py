@@ -821,7 +821,7 @@ class EnginesPage(Page):
         ll.addWidget(hint("نموذج ترجمة يعمل على جهازك: لا مفتاح ولا اشتراك، ونصوص اللعبة لا تخرج من الكمبيوتر. "
                           "كل ترجمة تُفحص قبل عرضها (الأرقام والأزرار والأسماء)، ولا تُعرض ترجمة غير سليمة."))
         e0 = s.data["engines"]
-        self.local_box = ModelBox(["m2m100-418m", "opus-en-ar"], lambda: ctrl.settings.data["engines"].get("local_model", "m2m100-418m"),
+        self.local_box = ModelBox(["opus-en-ar", "m2m100-418m"], lambda: ctrl.settings.data["engines"].get("local_model", "opus-en-ar"),
                                   self._set_local_model, lambda _m: (self.ctrl.restart_if_running(), self._local_state()))
         ll.addWidget(self.local_box)
         self.local_dev = QComboBox()
