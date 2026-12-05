@@ -565,3 +565,17 @@ def test_memory_is_per_engine_and_model_version(env, monkeypatch):
     monkeypatch.setattr(engines.MicrosoftTranslator, "version", lambda self: "v3.1")
     m.translate_lines(["Open the gate."], "en", "ar")
     assert Fake.calls["microsoft"] == n + 1                     # new version: asked again
+
+
+def test_local_engine_uses_m2m100_for_other_languages(monkeypatch):
+    """Opus-MT (the measured winner) for English; M2M100 for other languages when it is installed."""
+    from arabize import local_mt, models
+    have = {"opus-en-ar"}
+    monkeypatch.setattr(models, "installed", lambda m: m in have)
+    e = local_mt.LocalEngine({"local_model": "opus-en-ar"})
+    assert models.DEFAULT_MT == "opus-en-ar"
+    assert e._for("en", "ar") == "opus-en-ar" and e.supports("en", "ar")
+    assert not e.supports("fr", "ar")                  # M2M100 not installed: French is not claimed
+    have.add("m2m100-418m")
+    assert e._for("fr", "ar") == "m2m100-418m" and e.supports("fr", "ar")
+    assert e._for("auto", "ar") == "opus-en-ar"
