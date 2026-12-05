@@ -155,8 +155,17 @@ class LocalEngine(Engine):
     def version(self) -> str:
         return f"{self.model_id()}:{models.fingerprint(self.model_id())[:12]}"
 
+    def _for(self, src: str, tgt: str) -> str:
+        """The model for this language pair: the chosen one, or M2M100 when Opus-MT (English only) cannot do it."""
+        mid = self.model_id()
+        if models.CATALOG[mid]["kind"] == "marian" and not (tgt == "ar" and src in ("auto", "en")) \
+                and models.installed("m2m100-418m"):
+            return "m2m100-418m"
+        return mid
+
     def supports(self, src: str, tgt: str) -> bool:
-        if models.CATALOG[self.model_id()]["kind"] == "marian":
+        mid = self._for(src, tgt)
+        if models.CATALOG[mid]["kind"] == "marian":
             return tgt == "ar" and src in ("auto", "en")
         return tgt in M2M and (src == "auto" or src in M2M)
 
@@ -166,7 +175,10 @@ class LocalEngine(Engine):
     def translate(self, r):
         if not self.available():
             raise EngineError("نزّل نموذج الترجمة المحلي من صفحة المحركات", retryable=False)
-        m = get_model(self.model_id(), self.cfg.get("local_device", "auto"))
+        mid = self._for(r.src, r.tgt)
+        if not models.installed(mid):
+            raise EngineError("نزّل نموذج الترجمة المحلي من صفحة «النماذج»", retryable=False)
+        m = get_model(mid, self.cfg.get("local_device", "auto"))
         lines = r.text.split("\n")
         idx = [i for i, l in enumerate(lines) if l.strip()]
         t0 = time.perf_counter()

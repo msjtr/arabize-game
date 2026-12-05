@@ -27,10 +27,10 @@ USER_AGENT = "ArabizeGame-models/2.0"
 CATALOG = {
     # translation (CTranslate2, int8)
     "m2m100-418m": {"file": "m2m100-418M-int8.zip", "kind": "m2m100", "approx_mb": 480, "task": "mt",
-                    "name": "M2M100-418M — لكل لغات البرنامج", "license": "MIT",
+                    "name": "M2M100-418M — للألعاب بغير الإنجليزية", "license": "MIT",
                     "source": "https://huggingface.co/facebook/m2m100_418M"},
     "opus-en-ar": {"file": "opus-mt-en-ar-int8.zip", "kind": "marian", "approx_mb": 64, "task": "mt",
-                   "name": "Opus-MT إنجليزي ← عربي — للإنجليزية فقط", "license": "CC-BY 4.0",
+                   "name": "Opus-MT إنجليزي ← عربي — الموصى به (الأدق والأسرع في القياس)", "license": "CC-BY 4.0",
                    "source": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ar"},
     # speech to text (faster-whisper / CTranslate2)
     "whisper-base": {"file": "faster-whisper-base.zip", "kind": "whisper", "approx_mb": 127, "task": "asr",
@@ -44,10 +44,10 @@ CATALOG = {
                                "license": "MIT",
                                "source": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo"},
 }
-# The default translation model. M2M100 is the only one of the two that covers every language of the program
-# (Opus-MT is English->Arabic only). The measured comparison of the two on the same game sentences is published
-# with the models (benchmark.json, see docs/BENCHMARK.md); recommended_mt() reads its result.
-DEFAULT_MT = "m2m100-418m"
+# The default translation model, from the measured comparison on the same 20 game sentences (models-v2,
+# docs/BENCHMARK.md): Opus-MT passed 20/20 checks at 56 ms per line; M2M100-418M passed 18/20 at 512 ms.
+# Opus-MT translates English only: for a game in another language the local engine uses M2M100 when it is installed.
+DEFAULT_MT = "opus-en-ar"
 DEFAULT_ASR = {"light": "whisper-base", "balanced": "whisper-small", "high": "whisper-large-v3-turbo"}
 
 

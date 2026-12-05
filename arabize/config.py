@@ -134,7 +134,7 @@ DEFAULT_SETTINGS = {
         "order": ["local", "microsoft", "gcloud", "amazon", "libre"],
         "enabled": {"local": True, "microsoft": True, "gcloud": True, "amazon": True, "libre": True},
         # local engine: which model and where it runs (auto | gpu | cpu)
-        "local_model": "m2m100-418m", "local_device": "auto",
+        "local_model": "opus-en-ar", "local_device": "auto",
         # optional cloud engines: used only when filled in. Keys are stored encrypted (secrets_store)
         "microsoft_key": "", "microsoft_region": "", "gcloud_key": "",
         "amazon_access": "", "amazon_secret": "", "amazon_region": "us-east-1",
@@ -247,8 +247,8 @@ class Settings:
             en.pop(old, None)
         for old in ("claude_key", "claude_model", "deepl_key", "mymemory_email", "online_fallback"):
             eng.pop(old, None)
-        if eng.get("local_model") not in ("m2m100-418m", "opus-en-ar"):
-            eng["local_model"] = "m2m100-418m"
+        if eng.get("local_model") not in ("m2m100-418m", "opus-en-ar") or not eng.get("local_model_chosen"):
+            eng["local_model"] = "opus-en-ar"       # the winner of the measured comparison (docs/BENCHMARK.md)
         if eng.get("local_device") == "cpu" and (raw.get("engines") or {}).get("local_device") is None:
             eng["local_device"] = "auto"
         if data.get("audio", {}).get("model") in ("whisper-base", "whisper-small", "whisper-large-v3-turbo", ""):
