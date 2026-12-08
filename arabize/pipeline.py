@@ -315,8 +315,11 @@ class LiveTranslator(QThread):
             # for its reading time when it arrives (fast text, slow engine). It is not on screen any more, so it is never
             # "read" again and drops out on its own.
             for k, s in list(self._seen.items()):
-                if k not in keys and "shown" in s and any(overlaps(s["item"]["abs"], it["abs"]) for it in items):
-                    del self._seen[k]
+                if k not in keys and any(overlaps(s["item"]["abs"], it["abs"]) for it in items):
+                    if "shown" in s:
+                        del self._seen[k]
+                    else:
+                        s["last"] = min(s["last"], now - 0.001)     # off screen now, even when the clock is coarse
             todo = []
             for it in items:
                 k = it["key"]
