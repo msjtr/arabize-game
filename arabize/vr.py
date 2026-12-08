@@ -177,6 +177,7 @@ class VRSubtitle:
         self.follower = Follower()
         self.world_pose: tuple[list[float], float] | None = None
         self._pose = None
+        self.screen_rect: tuple[int, int, int, int] | None = None     # the game's monitor, physical pixels (for in_place)
         # what the panel did last, for the diagnostics page and the log (requirements 7: pose, scale, frame)
         self.diag = {"frames": 0, "frame_px": (0, 0), "width_m": 0.0, "placement": "", "pose": None,
                      "size_lock": True, "last_error": ""}
@@ -341,6 +342,11 @@ class VRSubtitle:
         self.overlay.setOverlayFromFile(self.handle, path)
 
     def frame(self, items: list[dict]):
+        """The picture for the panel. "in_place" (the translation over the game text) needs the game screen's place
+        in physical pixels (screen_rect) and lines that have one; anything without a place uses the usual panel."""
+        if self.style.get("in_place") and self.screen_rect and any(i.get("abs") for i in items):
+            from .overlay import in_place_image
+            return in_place_image(items, self.screen_rect, self.style, self.style.get("in_place_mode", "cover"))
         return locked_frame(items, self.style)
 
     def show_items(self, items: list[dict]) -> None:

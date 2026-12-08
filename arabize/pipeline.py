@@ -51,6 +51,7 @@ class LiveTranslator(QThread):
     GROW_WAIT_S = 0.4                 # text still being typed out is re-translated at most this often
     KEEP_WARM_S = 20.0                 # idle this long: a tiny request keeps the connection to the service open
     SAME_TEXT = 0.92                   # OCR jitter: lines this similar are the same line
+    MIN_SHOW_S = 1.2                   # a late translation stays at least this long before a newer line replaces it
 
     def __init__(self, settings, store, manager: Manager, parent=None):
         super().__init__(parent)
@@ -192,7 +193,7 @@ class LiveTranslator(QThread):
             if time.monotonic() - last_metrics > 1.0:
                 cpu, mem = process_usage()
                 self.metrics.emit({**stats, "cpu": cpu, "mem": mem, "engines": self.manager.engine_state(),
-                                   "ping": self.manager.ping()})
+                                   "ping": self.manager.ping(), "local_ms": self.manager.local_ms()})
                 last_metrics = time.monotonic()
             self._keep_warm()
             spent = (time.perf_counter() - t_loop) * 1000
@@ -309,9 +310,12 @@ class LiveTranslator(QThread):
                     s["item"], s["last"] = it, now
                 else:
                     self._seen[key] = {"item": it, "first": t_frame, "last": now}
-            # a new line drawn where an old one was replaces it at once (no ghost of the previous line)
+            # a new line drawn where an old one was replaces it at once (no ghost of the previous line). An old line that
+            # was never shown yet keeps its place in the record: its translation may still be on the way, and it is shown
+            # for its reading time when it arrives (fast text, slow engine). It is not on screen any more, so it is never
+            # "read" again and drops out on its own.
             for k, s in list(self._seen.items()):
-                if k not in keys and any(overlaps(s["item"]["abs"], it["abs"]) for it in items):
+                if k not in keys and "shown" in s and any(overlaps(s["item"]["abs"], it["abs"]) for it in items):
                     del self._seen[k]
             todo = []
             for it in items:
@@ -481,10 +485,13 @@ class LiveTranslator(QThread):
                     it["engine"], it["source"] = tr["engine"], tr["source"]
                     it["_on"] = on_screen
                     out.append(it)
-            # once newer text is on screen and translated, lines that already left the screen give way to it
+            # once newer text is on screen and translated, lines that already left the screen give way to it.
+            # But a translation that only just arrived is shown for MIN_SHOW_S first: with a slow engine the next
+            # line is usually translated right after, and without this rule no late translation would ever be seen.
             newest = max((self._seen[it["key"]]["first"] for it in out if it.get("_on")), default=None)
             if newest is not None:
-                out = [it for it in out if it.get("_on") or self._seen[it["key"]]["last"] >= newest]
+                out = [it for it in out if it.get("_on") or self._seen[it["key"]]["last"] >= newest
+                       or now - self._seen[it["key"]].get("shown", now) < self.MIN_SHOW_S]
         out.sort(key=lambda it: (it["abs"][1], it["abs"][0]))
         for it in out:
             it.pop("_on", None)

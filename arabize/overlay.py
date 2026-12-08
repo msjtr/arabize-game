@@ -280,7 +280,20 @@ def screen_for_point(px: float, py: float):
     return QGuiApplication.primaryScreen()
 
 
-def place_items(items, geo, origin, dpr, mode, measure, scale=1.0, natural=None):
+def fit_font(lh: float, scale: float = 1.0, previous: float | None = None) -> float:
+    """Arabic type size for one English line of height lh (logical pixels).
+
+    About the English type size, and never bigger than the English line itself: a bigger Arabic line covers its
+    neighbours and is hard to read. The size of the previous frame is kept while the line only jittered (OCR reads the
+    same line a few pixels taller or shorter), so the Arabic does not jump between sizes."""
+    cap = lh * 0.95 * scale
+    font = min(max(lh * 0.8 * scale, 12.0), cap, 64.0)
+    if previous and previous <= cap and abs(font - previous) <= previous * 0.2:
+        return previous
+    return font
+
+
+def place_items(items, geo, origin, dpr, mode, measure, scale=1.0, natural=None, hints=None):
     """Where each translation goes, in logical pixels of one screen.
 
     items carry "abs" = the source text's physical rectangle and "line_h" = its line height. measure(item, font_px,
@@ -293,7 +306,7 @@ def place_items(items, geo, origin, dpr, mode, measure, scale=1.0, natural=None)
         y = geo[1] + (ay - origin[1]) / dpr
         w, h = aw / dpr, ah / dpr
         lh = (it.get("line_h") or ah) / dpr
-        font = max(14.0, min(64.0, lh * 0.8 * scale))        # OCR boxes include ascenders: ~1.25x the type size
+        font = fit_font(lh, scale, (hints or {}).get(it.get("key") or it.get("src", "")))   # OCR boxes include ascenders
         width = max(w + font * 1.2, font * 6)
         if natural:     # as wide as the Arabic needs on one line, up to 1.6x the English line, then wrap
             width = max(width, min(natural(it, font) + font * 1.6, max(w * 1.6, font * 14)))
@@ -315,6 +328,49 @@ def place_items(items, geo, origin, dpr, mode, measure, scale=1.0, natural=None)
                 by = py + ph + 4
         placed.append((bx, by, width, bh, font, it))
     return placed
+
+
+def in_place_image(items: list[dict], screen: tuple, style: dict, mode: str = "cover", max_w: int = 2560):
+    """The game screen as one transparent picture, each translation drawn exactly where its English line is.
+
+    screen = (x, y, w, h) of the game's monitor in physical pixels (the same space as the items' "abs" boxes). The
+    picture is at most max_w wide. Used for the VR panel "over the game text": laid over the game's screen in the
+    headset, the Arabic lands on the English. Text size is the game's own (not the panel's font size)."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    x0, y0, pw, ph = screen
+    s = min(1.0, max_w / max(1, pw))
+    tw, th = max(1, int(round(pw * s))), max(1, int(round(ph * s)))
+    img = QImage(tw, th, QImage.Format_RGBA8888)
+    img.fill(Qt.transparent)
+    items = [i for i in items if i.get("abs")]
+    if not items:
+        return img
+
+    def item_style(font: float, it: dict) -> dict:
+        st = dict(style)
+        st.update(font_size=font, max_lines=12, show_original=False, align="center", box="none")
+        if mode == "cover" and style.get("blend", True) and it.get("game_bg"):
+            st.update(bg=it["game_bg"], color=it.get("game_fg", st.get("color", "#FFFFFF")),
+                      accent=it.get("game_fg", st.get("accent", "#E7B964")), text_fx="none" if it.get("game_flat") else "shadow")
+        return st
+
+    def measure(it, font, width):
+        return render.layout([it], item_style(font, it), width)[1]
+
+    placed = place_items(items, (0, 0, tw, th), (x0, y0), 1.0 / s, mode, measure, 1.0)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    for bx, by, w, h, f, it in placed:
+        st = item_style(f, it)
+        if mode == "cover":                       # a solid plate over the English line, then the Arabic on it
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(st.get("bg", "#0A0E1F")))
+            p.drawRoundedRect(QRectF(bx, by, w, h), 6, 6)
+        ops, _ = render.layout([it], st, w)
+        render.paint(p, QRectF(bx, by, w, h), [it], st, ops=ops)
+    p.end()
+    return img
 
 
 def steady_boxes(boxes: list[tuple], prev: dict[str, tuple]) -> list[tuple]:
@@ -400,8 +456,9 @@ class InPlaceOverlay(QWidget):
         g = qs.geometry()
         x, y, _, _, d = native_rect(qs)
         scale = float(self.style.get("font_size", 26)) / 26.0
+        hints = {k: b[4] for k, b in self._prev.items()}        # last frame's size of each line, to keep it steady
         placed = place_items(items, (g.x(), g.y(), g.width(), g.height()), (x, y), d, self.mode, self._measure, scale,
-                             self._natural)
+                             self._natural, hints)
         self.boxes = steady_boxes([(bx - g.x(), by - g.y(), w, h, f, it) for bx, by, w, h, f, it in placed], self._prev)
         self._prev = {b[5].get("key") or b[5].get("src", ""): b for b in self.boxes}
         if not self.isVisible():

@@ -525,6 +525,10 @@ class LookPage(Page):
         self.vopa = ValueSlider(0, 100, 5, "%", 80); self.vopa.valueChanged.connect(lambda v: self._v("bg_opacity", int(v)))
         self.vorig = QCheckBox(); self.vorig.toggled.connect(lambda b: self._v("show_original", b))
         self.vlock = QCheckBox(); self.vlock.toggled.connect(lambda b: self._v("size_lock", b))
+        self.vinplace = QCheckBox(); self.vinplace.toggled.connect(lambda b: self._v("in_place", b))
+        l3.addWidget(row("الترجمة فوق النص داخل النظارة", self.vinplace,
+                         "تُرسم الترجمة فوق كلام اللعبة نفسه بدل اللوحة. ضع الشاشة في مكانها داخل النظارة بمفاتيح "
+                         "التحريك والحجم (ثابتة في المكان تناسبها أكثر). يحتاج أن تكون اللعبة على شاشة واحدة واضحة"))
         l3.addWidget(row("قفل حجم الترجمة", self.vlock,
                          "مفعّل افتراضياً: نفس حجم الحروف ونفس حجم اللوحة لكل سطر، فلا تكبر اللوحة أو تصغر أو تقفز مع طول الجملة"))
         for lab, w in (("المسافة أمام العين", self.vdist), ("عرض اللوحة", self.vwid), ("الارتفاع (سالب = أسفل النظر)", self.vh),
@@ -684,6 +688,7 @@ class LookPage(Page):
         self.vkeys.setText("<table cellspacing=6>" + "".join(f"<tr><td>{n}</td><td dir=ltr><b>{s_}</b></td></tr>" for n, s_ in rows) + "</table>")
         self.vsize.setValue(v["font_size"]); self.vcolor.set(v["color"]); self.vopa.setValue(v["bg_opacity"]); self.vorig.setChecked(v["show_original"])
         self.vlock.setChecked(bool(v.get("size_lock", True)))
+        self.vinplace.setChecked(bool(v.get("in_place", False)))
         for w in widgets:
             w.blockSignals(False)
         self._layer_enable()
@@ -1429,8 +1434,14 @@ class DevicePage(Page):
         self.live["ram"][0].setText(f"{d['ram_used_gb']:.1f} / {d['ram_total_gb']:.0f} GB" if d.get("ram_used_gb") is not None else "—")
         self.live["ram"][1].setText(f"{d['ram_pct']:.0f}%" if d.get("ram_pct") is not None else "")
         ping = self.ctrl.manager.ping()
-        self.live["ping"][0].setText(f"{min(ping.values())} ms" if ping else "—")
-        self.live["ping"][1].setText("" if ping else "يظهر بعد أول ترجمة")
+        local = self.ctrl.manager.local_ms()
+        self.live["ping"][0].setText(f"{min(ping.values())} ms" if ping else ("بدون شبكة" if local is not None else "—"))
+        if ping:
+            self.live["ping"][1].setText("")
+        elif local is not None:
+            self.live["ping"][1].setText(f"الترجمة على جهازك: {local} ms لكل طلب، ولا تستعمل الإنترنت")
+        else:
+            self.live["ping"][1].setText("يظهر بعد أول ترجمة")
 
     def _copy(self):
         from .. import hwinfo

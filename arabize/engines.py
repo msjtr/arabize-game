@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 
 from . import quality, secrets_store
 from .cache import Store
-from .network import NET, LATENCY, NetError, note_latency, open_connections, redact  # noqa: F401
+from .network import LATENCY, LOCAL_MS, NET, NetError, note_latency, note_local_ms, open_connections, redact  # noqa: F401
 
 
 class EngineError(RuntimeError):
@@ -375,6 +375,11 @@ class Manager:
             if ms is not None:
                 out[e.id] = int(round(ms))
         return out
+
+    def local_ms(self) -> int | None:
+        """How long the last on-PC translation took (ms), or None before the first one."""
+        v = LOCAL_MS.get("local")
+        return int(round(v)) if v is not None else None
 
     def engine_state(self) -> dict[str, str]:
         now = time.time()

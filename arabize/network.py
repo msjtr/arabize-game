@@ -53,7 +53,8 @@ _IDLE: dict[tuple[str, str], list] = {}
 _IDLE_LOCK = threading.Lock()
 _IDLE_MAX = 4
 IDLE_MAX_S = 25.0
-LATENCY: dict[str, float] = {}
+LATENCY: dict[str, float] = {}     # network round trip per host (cloud services only)
+LOCAL_MS: dict[str, float] = {}    # how long the on-PC translation took (no network involved)
 _LAT_LOCK = threading.Lock()
 
 
@@ -61,6 +62,13 @@ def note_latency(host: str, ms: float) -> None:
     with _LAT_LOCK:
         old = LATENCY.get(host)
         LATENCY[host] = ms if old is None else old * 0.7 + ms * 0.3
+
+
+def note_local_ms(ms: float) -> None:
+    """Time the local model needed for one request. Shown as "translation time", never as ping."""
+    with _LAT_LOCK:
+        old = LOCAL_MS.get("local")
+        LOCAL_MS["local"] = ms if old is None else old * 0.7 + ms * 0.3
 
 
 def _close(c) -> None:

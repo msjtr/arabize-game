@@ -200,3 +200,36 @@ def test_typewriter_line_is_translated_in_full(app, env):
     from conftest import fake_ar
     assert final["tr"].rstrip(".").endswith(fake_ar("before sunset")) and Fake.calls["microsoft"] <= 8   # not one request per letter
     lt.stop(); lt.wait(5000); game.close()
+
+
+@pytest.mark.parametrize("delay", [1.5])
+def test_fast_lines_are_all_shown_when_the_engine_is_slow(app, env, delay):
+    """A CPU model or a far server takes ~1.5 s per request, while each line stays on screen < 1 s. Every line must
+    still be translated AND shown: a translation that arrives after its line left the screen is kept for its reading
+    time, and an old line that was never shown is not dropped by the next line at the same place."""
+    s, st, m = env
+    Fake.mode["microsoft"] = "slow"; Fake.delay_s = delay
+    s.update_profile("capture.interval_ms", 150)
+    lines = ["The bridge is out.", "Take the north road.", "Hurry, they are coming!", "Hide behind the wagon.",
+             "Now run to the gate!", "Keep your head down.", "The gate is closed."]
+    W, H = min(1600, _screen_size(app)[0]), min(900, _screen_size(app)[1])
+    game = QLabel(); game.setWindowFlags(Qt.FramelessWindowHint); game.setGeometry(0, 0, W, H)
+    show_game(game, _frame("", 0, W, H)); game.show(); pump(app, 0.4)
+    lt = LiveTranslator(s, st, m)
+    results = []
+    lt.result.connect(results.append)
+    lt.start(); pump(app, 1.2)
+    phase, shown = 0, set()
+    for ln in lines + [""]:
+        end = time.time() + (0.9 if ln else 4.0)
+        while time.time() < end:
+            phase += 1
+            show_game(game, _frame(ln, phase, W, H)); pump(app, 0.08)
+            for r in results:
+                for it in r["items"]:
+                    if it.get("tr"):
+                        shown.add(it["src"])
+    lt.stop(); lt.wait(8000); game.close()
+    Fake.mode["microsoft"] = "ok"; Fake.delay_s = 0.35
+    missed = [ln for ln in lines if not any(ln.rstrip(".!") in src for src in shown)]
+    assert not missed, f"never shown: {missed}"

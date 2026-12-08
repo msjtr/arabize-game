@@ -118,6 +118,9 @@ DEFAULT_PROFILE = {
             "font_size": 44, "color": "#FFFFFF", "bg": "#0A0E1F", "bg_opacity": 80,
             "show_original": False, "font_family": styles.DEFAULT_FONT, "bold": True,
             "box": "card", "text_fx": "shadow", "accent": "#E7B964", "fx_in": "fade", "fx_out": "fade", "fx_ms": 240,
+            # "over the game text": the translation is drawn on the game screen's own text, inside the headset. Off:
+            # the usual panel. It needs the panel placed exactly over the game screen (the move and size keys).
+            "in_place": False, "in_place_mode": "cover",
         },
     },
 }

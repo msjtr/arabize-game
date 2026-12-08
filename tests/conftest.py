@@ -35,6 +35,7 @@ class Fake(BaseHTTPRequestHandler):
     mode = {"microsoft": "ok", "gcloud": "ok", "libre": "ok", "amazon": "ok"}
     calls = {"microsoft": 0, "gcloud": 0, "libre": 0, "amazon": 0}
     last_headers: dict = {}
+    delay_s = 0.35                      # "slow" mode: how long one request takes
 
     def log_message(self, *a):
         pass
@@ -63,9 +64,9 @@ class Fake(BaseHTTPRequestHandler):
             self._send(429, {"error": "too many"}, {"Retry-After": "120"}); return True
         if m == "drop":
             self.connection.close(); return True
-        if m == "slow":                     # a real server across the internet
+        if m == "slow":                     # a real server across the internet (Fake.delay_s seconds per request)
             import time
-            time.sleep(0.35)
+            time.sleep(Fake.delay_s)
         return False
 
     @staticmethod

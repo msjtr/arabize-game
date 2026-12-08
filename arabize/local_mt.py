@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import models, quality
-from .engines import Engine, EngineError, note_latency
+from .engines import Engine, EngineError, note_local_ms
 
 # app language -> M2M100 language token
 M2M = {c: f"__{c}__" for c in ("ar", "en", "fr", "es", "de", "it", "pt", "tr", "ru", "uk", "ja", "ko", "pl", "id",
@@ -188,7 +188,7 @@ class LocalEngine(Engine):
             raise
         except Exception as e:
             raise EngineError(f"خطأ في المحرك المحلي: {e}", retryable=False)
-        note_latency("local", (time.perf_counter() - t0) * 1000)
+        note_local_ms((time.perf_counter() - t0) * 1000)
         for i, g in zip(idx, got):
             lines[i] = g
         return "\n".join(lines), (r.src if r.src != "auto" else None)

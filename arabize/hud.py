@@ -27,8 +27,12 @@ def fps_color(f: float | None) -> str:
     return "#6FE3B0" if f >= 55 else ("#FFD166" if f >= 30 else "#FF7A6B")
 
 
-def hud_rows(cfg: dict, sensors: dict, fps: float | None, fps_state: str, ping: dict[str, int]) -> list[tuple[str, str, str]]:
-    """(label, value, colour) rows for the readout, in the order the player reads them."""
+def hud_rows(cfg: dict, sensors: dict, fps: float | None, fps_state: str, ping: dict[str, int],
+             local_ms: int | None = None) -> list[tuple[str, str, str]]:
+    """(label, value, colour) rows for the readout, in the order the player reads them.
+
+    PING is the network round trip to a cloud translation service only. The on-PC model is not a network: its time per
+    line is shown as TRANS, so a slow CPU translation is never mistaken for a slow connection."""
     rows = []
     if cfg.get("fps", True):
         if fps is not None:
@@ -53,15 +57,20 @@ def hud_rows(cfg: dict, sensors: dict, fps: float | None, fps_state: str, ping: 
     if cfg.get("ram", True) and sensors.get("ram_used_gb") is not None:
         rows.append(("RAM", f"{sensors['ram_used_gb']:.1f}/{sensors['ram_total_gb']:.0f} GB",
                      "#FFD166" if (sensors.get("ram_pct") or 0) > 90 else "#E6EAF8"))
-    if cfg.get("ping", True) and ping:
-        ms = min(ping.values())
-        rows.append(("PING", f"{ms} ms", "#6FE3B0" if ms < 150 else ("#FFD166" if ms < 400 else "#FF7A6B")))
+    if cfg.get("ping", True):
+        if ping:
+            ms = min(ping.values())
+            rows.append(("PING", f"{ms} ms", "#6FE3B0" if ms < 150 else ("#FFD166" if ms < 400 else "#FF7A6B")))
+        elif local_ms is not None:
+            rows.append(("PING", "بدون شبكة", "#C9D0EA"))     # translating on this PC: there is no connection to measure
+    if cfg.get("ping", True) and local_ms is not None:
+        rows.append(("TRANS", f"{local_ms} ms", "#6FE3B0" if local_ms < 400 else ("#FFD166" if local_ms < 1000 else "#FF7A6B")))
     return rows
 
 
 class PerfHud(QWidget):
     def __init__(self, source):
-        """source() -> (cfg, sensors dict, fps, fps_state, ping dict)."""
+        """source() -> (cfg, sensors dict, fps, fps_state, ping dict, local translation ms or None)."""
         super().__init__(None, FLAGS)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -86,8 +95,8 @@ class PerfHud(QWidget):
         self.hide()
 
     def refresh(self):
-        cfg, sensors, fps, state, ping = self.source()
-        self.rows = hud_rows(cfg, sensors, fps, state, ping)
+        cfg, sensors, fps, state, ping, local_ms = self.source()
+        self.rows = hud_rows(cfg, sensors, fps, state, ping, local_ms)
         self._place(cfg)
         self.update()
 

@@ -142,8 +142,20 @@ def output_devices() -> list[dict]:
         return []
 
 
+def resample(x: np.ndarray, rate_in: int, rate_out: int) -> np.ndarray:
+    """Mono float32 samples at rate_in -> rate_out (linear; a voice is speech, so this is clean enough)."""
+    x = np.asarray(x, dtype=np.float32)
+    if rate_in == rate_out or not len(x):
+        return x
+    n_out = int(round(len(x) * rate_out / rate_in))
+    return np.interp(np.linspace(0, len(x) - 1, n_out), np.arange(len(x)), x).astype(np.float32)
+
+
 class SoundOut:  # pragma: no cover - needs Windows sound hardware
-    """Plays float32 mono clips on one output device, in small pieces so a clip can be stopped at once."""
+    """Plays float32 mono clips on one output device, in small pieces so a clip can be stopped at once.
+
+    The clip is converted to the device's own sample rate first: Windows' shared-mode sound (WASAPI) refuses a stream
+    at another rate, and a voice's rate (16 or 22 kHz) is rarely the one the device runs at (44.1 or 48 kHz)."""
 
     def __init__(self, device_name: str = ""):
         try:
@@ -156,10 +168,14 @@ class SoundOut:  # pragma: no cover - needs Windows sound hardware
         for d in output_devices():
             if device_name and d["name"] == device_name:
                 self.index = d["index"]
+        info = self.pa.get_device_info_by_index(self.index) if self.index is not None else self.pa.get_default_output_device_info()
+        self.device_rate = int(info["defaultSampleRate"])
         self.name = device_name or "مخرج الصوت الافتراضي"
 
     def play(self, pcm: np.ndarray, rate: int, stop: threading.Event) -> bool:
         """True when the clip played to the end, False when it was stopped."""
+        pcm = resample(pcm, int(rate), self.device_rate)
+        rate = self.device_rate
         s = self.pa.open(format=self.pyaudio.paFloat32, channels=1, rate=int(rate), output=True,
                          output_device_index=self.index, frames_per_buffer=int(rate * 0.05))
         try:

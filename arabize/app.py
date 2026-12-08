@@ -289,9 +289,21 @@ class Controller(QObject):
         self.overlay.clear()
         self.vr.hide()
 
+    def _game_screen_rect(self) -> tuple[int, int, int, int] | None:
+        """The monitor the game is read from, as (x, y, w, h) in physical pixels."""
+        from PySide6.QtGui import QGuiApplication
+        from .overlay import native_rect
+        screens = QGuiApplication.screens()
+        if not screens:
+            return None
+        idx = max(0, min(len(screens) - 1, int(self.prof["capture"].get("monitor", 1)) - 1))
+        x, y, w, h, _ = native_rect(screens[idx])
+        return int(x), int(y), int(w), int(h)
+
     def _show(self, items):
         items = list(items) + list(self.speech_items)
         if self.prof["display"]["mode"] == "vr":
+            self.vr.screen_rect = self._game_screen_rect()
             self.vr.show_items(items)
             return
         if self.overlay_hidden or not items:
@@ -393,7 +405,8 @@ class Controller(QObject):
     # ------------------------------------------------------------------ performance readout (FPS, temperatures, ping)
     def _hud_source(self):
         ping = self.manager.ping()
-        return (self.settings.get("hud", {}) or {}, self.sensors.data, self.fps.current(), self.fps.state, ping)
+        return (self.settings.get("hud", {}) or {}, self.sensors.data, self.fps.current(), self.fps.state, ping,
+                self.manager.local_ms())
 
     def _device_page_open(self) -> bool:
         w = self.window
