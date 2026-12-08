@@ -18,7 +18,7 @@ from . import styles
 
 APP_NAME_AR = "عرب لعبتك"
 APP_NAME_EN = "Arabize Game"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 
 
 def data_dir() -> Path:
